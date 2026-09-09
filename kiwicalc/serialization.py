@@ -181,7 +181,10 @@ def object_to_dict(obj):
         AssumptionSet, Condition, EquationSolution, EquationSystemSolution,
         RewriteApplication, RewriteResult, SymbolicExpression,
     )
+    from kiwicalc.equations.explanations import SolutionExplanation
 
+    if isinstance(obj, SolutionExplanation):
+        return {"kind": "solution_explanation", "data": obj.to_dict()}
     if isinstance(obj, EquationSolution):
         return {"kind": "equation_solution", "data": obj.to_dict()}
     if isinstance(obj, EquationSystemSolution):
@@ -232,6 +235,7 @@ def object_from_dict(data):
         AssumptionSet, EquationSolution, EquationSystemSolution,
         RewriteApplication, RewriteResult, condition_from_dict, symbolic_from_dict,
     )
+    from kiwicalc.equations.explanations import SolutionExplanation
 
     kind = data.get("kind")
     if kind == "curve": return curve_from_dict(data["data"])
@@ -241,6 +245,7 @@ def object_from_dict(data):
     if kind == "expression": return create(data["expression"])
     if kind == "symbolic_expression": return symbolic_from_dict(data["data"])
     if kind == "equation_solution": return EquationSolution.from_dict(data["data"])
+    if kind == "solution_explanation": return SolutionExplanation.from_dict(data["data"])
     if kind == "equation_system_solution": return EquationSystemSolution.from_dict(data["data"])
     if kind == "rewrite_result": return RewriteResult.from_dict(data["data"])
     if kind == "rewrite_application": return RewriteApplication.from_dict(data["data"])

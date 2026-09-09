@@ -53,6 +53,9 @@ __all__ = [
     'EquationSolution', 'EquationSystemSolution', 'symbolic_from_dict',
     'solve_equation', 'solve_equation_assuming', 'solve_inequality',
     'solve_equation_system',
+    'InequalityState', 'CandidateCheck', 'ExplanationStep',
+    'SolutionExplanation', 'EXPLAINER_REGISTRY', 'available_explainers',
+    'explain',
     # Functions
     'Function', 'FunctionCollection', 'FunctionChain',
     # Geometry

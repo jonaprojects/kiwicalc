@@ -1,4 +1,6 @@
 from __future__ import annotations
+import ast
+import keyword
 import math
 from math import (
     sin, cos, tan, asin, acos, atan, sinh, cosh, tanh,
@@ -233,26 +235,189 @@ def formatted_expression(expression: str, variables, constants=(), format_abs=Fa
         expressions[index] = new_expression
     return ''.join(expressions)
 
-def to_lambda(expression: str, variables, constants=(), format_abs=False, format_factorial=False):
-    """
-    Generate an executable lambda expression from a string
-    """
-    from kiwicalc.parsing.parse_expression import split_expression
-    modified_expression = formatted_expression(expression, variables, constants, format_abs=format_abs,
-                                               format_factorial=format_factorial)
-    eval_globals = {
+
+_SAFE_BINARY_OPERATORS = (
+    ast.Add, ast.Sub, ast.Mult, ast.Div, ast.FloorDiv, ast.Mod, ast.Pow,
+)
+_SAFE_UNARY_OPERATORS = (ast.UAdd, ast.USub, ast.Not)
+_SAFE_BOOLEAN_OPERATORS = (ast.And, ast.Or)
+_SAFE_COMPARISON_OPERATORS = (
+    ast.Eq, ast.NotEq, ast.Lt, ast.LtE, ast.Gt, ast.GtE,
+)
+_MAX_SAFE_EXPRESSION_NODES = 10_000
+
+
+def _safe_math_namespace():
+    """Return the names available to validated mathematical expressions."""
+    functions = {
         'sin': math.sin, 'cos': math.cos, 'tan': math.tan,
         'asin': math.asin, 'acos': math.acos, 'atan': math.atan,
         'sinh': math.sinh, 'cosh': math.cosh, 'tanh': math.tanh,
         'asinh': math.asinh, 'acosh': math.acosh, 'atanh': math.atanh,
         'cot': cot, 'sec': sec, 'csc': csc, 'acsc': acsc, 'asec': asec,
         'acot': lambda x: 1 / math.atan(x) if x != 0 else math.pi / 2,
-        'ln': ln, 'log': math.log, 'log10': math.log10, 'log2': math.log2, 'exp': math.exp,
-        'sqrt': math.sqrt, 'abs': abs, 'factorial': factorial,
-        'pi': math.pi, 'e': math.e, 'tau': math.tau if hasattr(math, 'tau') else 2 * math.pi,
-        'math': math, 'np': np
+        'ln': ln, 'log': math.log, 'log10': math.log10, 'log2': math.log2,
+        'exp': math.exp, 'sqrt': math.sqrt, 'abs': abs,
+        'factorial': factorial, 'floor': math.floor, 'ceil': math.ceil,
+        'erf': math.erf, 'erfc': math.erfc, 'gamma': math.gamma,
+        'lgamma': math.lgamma, 'min': min, 'max': max, 'round': round,
+        'pow': pow,
     }
-    return eval(f'lambda {",".join(variables)}:{modified_expression}', eval_globals)
+    constants = {
+        'pi': math.pi,
+        'e': math.e,
+        'tau': math.tau if hasattr(math, 'tau') else 2 * math.pi,
+    }
+    return functions, constants
+
+
+class _SafeMathExpressionValidator(ast.NodeVisitor):
+    """Allow mathematical expressions while rejecting general Python code."""
+
+    def __init__(self, variables, functions, constants):
+        self.variables = set(variables)
+        self.functions = set(functions)
+        self.constants = set(constants)
+        self.node_count = 0
+
+    def visit(self, node):
+        self.node_count += 1
+        if self.node_count > _MAX_SAFE_EXPRESSION_NODES:
+            raise ValueError(
+                f'Mathematical expression exceeds the {_MAX_SAFE_EXPRESSION_NODES}-node safety limit'
+            )
+        return super().visit(node)
+
+    def generic_visit(self, node):
+        raise ValueError(
+            f"Unsupported syntax in mathematical expression: {type(node).__name__}"
+        )
+
+    def visit_Expression(self, node):
+        self.visit(node.body)
+
+    def visit_Constant(self, node):
+        if not isinstance(node.value, (int, float, complex, bool)):
+            raise ValueError('Only numeric and boolean constants are allowed in mathematical expressions')
+
+    def visit_Name(self, node):
+        if not isinstance(node.ctx, ast.Load):
+            raise ValueError('Only reading named values is allowed in mathematical expressions')
+        if node.id.startswith('__'):
+            raise ValueError(f"Forbidden name in mathematical expression: {node.id!r}")
+        if node.id not in self.variables and node.id not in self.constants:
+            raise ValueError(f"Unknown name in mathematical expression: {node.id!r}")
+
+    def visit_BinOp(self, node):
+        if not isinstance(node.op, _SAFE_BINARY_OPERATORS):
+            raise ValueError(
+                f"Unsupported binary operator in mathematical expression: {type(node.op).__name__}"
+            )
+        self.visit(node.left)
+        self.visit(node.right)
+
+    def visit_UnaryOp(self, node):
+        if not isinstance(node.op, _SAFE_UNARY_OPERATORS):
+            raise ValueError(
+                f"Unsupported unary operator in mathematical expression: {type(node.op).__name__}"
+            )
+        self.visit(node.operand)
+
+    def visit_BoolOp(self, node):
+        if not isinstance(node.op, _SAFE_BOOLEAN_OPERATORS):
+            raise ValueError(
+                f"Unsupported boolean operator in mathematical expression: {type(node.op).__name__}"
+            )
+        for value in node.values:
+            self.visit(value)
+
+    def visit_Compare(self, node):
+        if any(not isinstance(operation, _SAFE_COMPARISON_OPERATORS) for operation in node.ops):
+            operation = next(
+                operation for operation in node.ops
+                if not isinstance(operation, _SAFE_COMPARISON_OPERATORS)
+            )
+            raise ValueError(
+                f"Unsupported comparison in mathematical expression: {type(operation).__name__}"
+            )
+        self.visit(node.left)
+        for comparator in node.comparators:
+            self.visit(comparator)
+
+    def visit_IfExp(self, node):
+        self.visit(node.test)
+        self.visit(node.body)
+        self.visit(node.orelse)
+
+    def visit_Call(self, node):
+        if not isinstance(node.func, ast.Name) or node.func.id not in self.functions:
+            if isinstance(node.func, ast.Name):
+                description = repr(node.func.id)
+            else:
+                description = type(node.func).__name__
+            raise ValueError(f'Unsupported function call in mathematical expression: {description}')
+        if any(keyword_argument.arg is None for keyword_argument in node.keywords):
+            raise ValueError('Expanded keyword arguments are not allowed in mathematical expressions')
+        for argument in node.args:
+            if isinstance(argument, ast.Starred):
+                raise ValueError('Expanded positional arguments are not allowed in mathematical expressions')
+            self.visit(argument)
+        for keyword_argument in node.keywords:
+            self.visit(keyword_argument.value)
+
+
+def _validated_math_lambda(expression, variables, functions, constants):
+    expression = expression.strip()
+    try:
+        expression_tree = ast.parse(expression, mode='eval')
+    except SyntaxError as error:
+        raise ValueError(f'Invalid mathematical expression: {error.msg}') from error
+    _SafeMathExpressionValidator(variables, functions, constants).visit(expression_tree)
+    arguments = ast.arguments(
+        posonlyargs=[],
+        args=[ast.arg(arg=variable) for variable in variables],
+        vararg=None,
+        kwonlyargs=[],
+        kw_defaults=[],
+        kwarg=None,
+        defaults=[],
+    )
+    lambda_tree = ast.Expression(ast.Lambda(args=arguments, body=expression_tree.body))
+    ast.fix_missing_locations(lambda_tree)
+    code = compile(lambda_tree, '<kiwicalc-expression>', 'eval')
+    namespace = {'__builtins__': {}, **functions, **constants}
+    return eval(code, namespace, {})
+
+
+def _safe_constant_value(expression):
+    functions, constants = _safe_math_namespace()
+    return _validated_math_lambda(str(expression), (), functions, constants)()
+
+def to_lambda(expression: str, variables, constants=(), format_abs=False, format_factorial=False):
+    """
+    Generate an executable lambda expression from a validated math string.
+
+    KiwiCalc notation is normalized first, then Python's AST parser verifies
+    that only approved mathematical operators, declared variables, constants,
+    and direct calls to registered functions are present. The validated tree is
+    compiled once into a native Python lambda.
+    """
+    if not isinstance(expression, str):
+        raise TypeError('expression must be a string')
+    try:
+        variables = list(variables)
+    except TypeError as error:
+        raise TypeError('variables must be an iterable of variable names') from error
+    if any(not isinstance(variable, str) for variable in variables):
+        raise TypeError('variables must contain only strings')
+    if any(not variable.isidentifier() or keyword.iskeyword(variable) for variable in variables):
+        raise ValueError('variables must contain valid, non-keyword Python identifiers')
+    if len(set(variables)) != len(variables):
+        raise ValueError('variables must contain unique names')
+    modified_expression = formatted_expression(expression, variables, constants, format_abs=format_abs,
+                                               format_factorial=format_factorial)
+    functions, named_constants = _safe_math_namespace()
+    return _validated_math_lambda(modified_expression, variables, functions, named_constants)
 def derivative(coefficients, get_string=False) -> Union[int, float, list]:
     """ receives the coefficients of a polynomial or a string
      and returns the derivative ( either list, float, or integer) """
@@ -335,15 +500,14 @@ def clean_from_spaces(equation: str) -> str:
 
 def is_evaluatable(s):
     """
-    Rather ugly and insecure method, but it is necessary for parts of the code.I haven't found a better
-    alternative yet that doesn't limit some features.
+    Return whether a string is a valid constant expression in the safe math grammar.
     :param s: the expression
     :return: True if it can be evaluated, False otherwise.
     """
     try:
-        eval(s)
+        _safe_constant_value(s)
         return True
-    except:
+    except (ArithmeticError, TypeError, ValueError):
         return False
 
 def is_number(suspicious_string: str):
@@ -429,10 +593,11 @@ def handle_abs(expression: str):
     results = {res: res[2:len(res) - 2] for res in re.findall(f'~~.*?~~', copy)}
     for old, new in results.items():
         if is_evaluatable(new):
+            value = _safe_constant_value(new)
             before_index = copy.find(old) - 1
             if before_index >= 0 and (copy[before_index].isalpha() or copy[before_index].isdigit()):
-                copy = copy.replace(old, f'*{abs(eval(new))}')
-            copy = copy.replace(old, str(abs(eval(new))))
+                copy = copy.replace(old, f'*{abs(value)}')
+            copy = copy.replace(old, str(abs(value)))
         else:
             before_index = copy.find(old) - 1
             if before_index >= 0 and (copy[before_index].isalpha() or copy[before_index].isdigit()):
@@ -450,7 +615,7 @@ def handle_factorial(expression):
         token = match.group(1)
         content = token[1:-1] if token.startswith('(') else token
         if is_evaluatable(content):
-            replacement = str(factorial(eval(content)))
+            replacement = str(factorial(_safe_constant_value(content)))
         else:
             replacement = f'factorial({content})'
         if match.start() > 0 and (match.string[match.start() - 1].isalnum() or match.string[match.start() - 1] == ')'):
@@ -475,7 +640,7 @@ def handle_trigo_calculation(expression: str):
     for i in range(start_index + 1, expression.rfind(')')):
         parameter += expression[i]
     if is_evaluatable(parameter):
-        parameter = float(eval(parameter))
+        parameter = float(_safe_constant_value(parameter))
     parameter = float(parameter)
     return round_decimal(coef * TRIGONOMETRY_CONSTANTS[selected_operation](parameter))
 

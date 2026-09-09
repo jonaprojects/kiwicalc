@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+- Added the opt-in `explain()` facade for scalar equations and inequalities,
+  with standard or detailed verified teaching steps and unchanged solver
+  answers. Existing `steps=True` traces remain backward compatible.
+- Added immutable explanation, inequality-state, and candidate-check models,
+  including explicit domain filtering, extraneous-root rejection, trace
+  truncation metadata, and deterministic serialization.
+- Added atomic UTF-8 explanation export to plain text, Markdown, embeddable
+  LaTeX, and schema-versioned structural JSON for future worksheet and Manim
+  adapters, without adding runtime dependencies.
+- Upgraded explanation JSON to animation-ready schema version 2 with stable
+  step/node IDs, typed operations, branch groups, structural term
+  correspondence, and emphasis hints. Schema version 1 remains readable and
+  can be requested explicitly when rendering or exporting JSON.
+- Refined learner-facing equation explanations to show coherent algebraic
+  transformations, explicit absolute-value branches, conventional polynomial
+  ordering, non-repeated restrictions, accurate candidate rejection, friendly
+  constant and parameterized answers, and honest unresolved output.
 - Conditional solution sets now have native human-readable formatting, including
   condition conjunctions, one-branch-per-line unions, and parenthesized nested
   unions.

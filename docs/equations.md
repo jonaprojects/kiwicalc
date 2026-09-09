@@ -198,6 +198,80 @@ solve_equation(
 )
 ```
 
+### Friendly explanations and export
+
+`explain()` is the opt-in teaching interface for scalar equations and
+inequalities. It returns the same untraced `EquationSolution` as the ordinary
+solver through `.solution`, together with a separate verified explanation:
+
+```python
+lesson = kw.explain("sqrt(x + 1) = x - 1", detail="detailed")
+
+lesson.answer                 # {3}
+lesson.status                 # "solved"
+print(lesson)                 # numbered plain-text derivation
+lesson.render("markdown")
+lesson.render("latex")        # embeddable fragment, not a full document
+lesson.export("solution.json")
+```
+
+The public signature is:
+
+```python
+explain(
+    problem, variable=None, *, assumptions=None,
+    detail="standard", trace_limit=1000, **solver_options,
+)
+```
+
+The relation selects `solve_equation()` or `solve_inequality()` automatically.
+Equation options such as `domain`, `interval`, `method`, `numeric_fallback`,
+`tolerance`, and `max_iterations` are forwarded unchanged. Inequality
+explanations accept only the inequality solver's `domain` option; unknown or
+inapplicable options are rejected rather than ignored. `assumptions=` works for
+both problem types.
+
+`detail="standard"` records the major transformations, conditions,
+verification, and answer. `detail="detailed"` adds family-specific reasoning
+about coefficients, branches, domains, substitutions, sign charts, parity,
+periodicity, exact polynomial recovery, `RootOf`, or numerical isolation.
+Every finite intermediate candidate is reconciled with the solver's final
+answer. Thus the detailed explanation of `sqrt(x+1)=x-1` explicitly rejects
+`x=0` before finishing with `x=3`.
+
+`trace_limit` bounds saved presentation steps without changing solver work or
+the returned answer. If truncation is necessary, the final result step is
+always retained and `.truncated`/`.total_steps` report the omission.
+
+`render()` supports `"text"`, `"markdown"`, `"latex"`, and `"json"`.
+`export()` infers these formats from `.txt`, `.md`, `.tex`, and `.json`, writes
+UTF-8 atomically, and returns a `pathlib.Path`. Existing files are replaced by
+default; pass `overwrite=False` to reject replacement. JSON schema version 2 is
+the default. In addition to structural relations, expressions, solution sets,
+assumptions, and candidate checks, it provides deterministic step and node IDs,
+typed mathematical operations, branch groups, term correspondence, and
+emphasis hints. That is sufficient for a separate video adapter to plan object
+creation, matching transforms, case splits, and highlights without parsing the
+learner-facing prose.
+
+Schema 2 deliberately does not prescribe animation timing, camera movement,
+colors, or a Manim scene class. Those belong in the presentation adapter. Older
+consumers can request the original payload during migration:
+
+```python
+legacy_json = lesson.render("json", schema_version=1)
+lesson.export("solution-v1.json", schema_version=1)
+```
+
+Both schema versions can be loaded with `SolutionExplanation.from_dict()`.
+Schema 1 remains available for export; schema 2 should be used by new worksheet
+and animation integrations.
+
+The existing `steps=True` solver trace is unchanged. Normal solver calls do not
+construct explanation records or import the renderer module. Equation systems,
+direct PDF creation, and Manim scenes are intentionally outside this first
+interface; their future adapters can consume the structural JSON representation.
+
 Inputs may be equation strings, existing `Equation` objects, or `(left, right)`
 expression pairs. The default domain is real. Use `domain="complex"` for exact
 polynomial complex roots. If an equation has several variables, pass the target

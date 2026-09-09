@@ -199,6 +199,18 @@ periodic = kw.solve_equation("sin(x) = 0")
 print(periodic.solution_set)  # x = n*pi, n in Z
 ```
 
+For a learner-friendly, exportable derivation, use the opt-in explanation API:
+
+```python
+lesson = kw.explain("sqrt(x + 1) = x - 1", detail="detailed")
+print(lesson)
+lesson.export("solution.md")       # also .txt, .tex, and structural .json
+```
+
+Ordinary solving remains untraced. `kw.explain()` also accepts inequalities,
+retains domain and candidate-verification steps, and exposes the unchanged
+solver answer as `lesson.solution`.
+
 Accepted equation syntax, solver return contracts, numerical tolerances, and
 system failure modes are documented in the [equations guide](docs/equations.md).
 
