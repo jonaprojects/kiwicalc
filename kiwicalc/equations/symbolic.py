@@ -45,6 +45,52 @@ class SymbolicExpression:
     def to_dict(self):
         return _expression_to_dict(self)
 
+    def python_syntax(self) -> str:
+        return _expression_to_python_syntax(self)
+
+
+def _expression_to_python_syntax(expression: SymbolicExpression) -> str:
+    if isinstance(expression, ExactNumber):
+        return (
+            str(expression.numerator)
+            if expression.denominator == 1
+            else f"({expression.numerator}/{expression.denominator})"
+        )
+    if isinstance(expression, (Symbol, SymbolicConstant)):
+        return expression.name
+    if isinstance(expression, Add):
+        text = ""
+        for index, term in enumerate(expression.terms):
+            rendered = _expression_to_python_syntax(term)
+            if index and rendered.startswith("-"):
+                text += f" - {rendered[1:]}"
+            else:
+                text += (" + " if index else "") + rendered
+        return text or "0"
+    if isinstance(expression, Multiply):
+        def render_factor(item):
+            rendered = _expression_to_python_syntax(item)
+            return f"({rendered})" if isinstance(item, Add) else rendered
+        return "*".join(render_factor(item) for item in expression.factors) or "1"
+    if isinstance(expression, Power):
+        base_text = _expression_to_python_syntax(expression.base)
+        if isinstance(expression.base, (Add, Multiply, Power)) or (
+            isinstance(expression.base, ExactNumber)
+            and (expression.base.numerator < 0 or expression.base.denominator != 1)
+        ):
+            base_text = f"({base_text})"
+        exp_text = _expression_to_python_syntax(expression.exponent)
+        if isinstance(expression.exponent, (Add, Multiply, Power)) or (
+            isinstance(expression.exponent, ExactNumber)
+            and (expression.exponent.numerator < 0 or expression.exponent.denominator != 1)
+        ):
+            exp_text = f"({exp_text})"
+        return f"{base_text}**{exp_text}"
+    if isinstance(expression, SymbolicFunction):
+        args = ", ".join(_expression_to_python_syntax(arg) for arg in expression.arguments)
+        return f"{expression.name}({args})"
+    raise UnsupportedExpressionError(f"Cannot convert {expression} to Python syntax")
+
 
 @dataclass(frozen=True)
 class ExactNumber(SymbolicExpression):
@@ -1307,6 +1353,17 @@ class _ExpressionParser:
         if token.kind == "identifier":
             name = self.take().value
             if self.current.value == "(":
+                if name in {"log10", "log2"}:
+                    self.take("(")
+                    arguments = [self.sum()]
+                    while self.current.value == ",":
+                        self.take()
+                        arguments.append(self.sum())
+                    self.take(")")
+                    if len(arguments) != 1:
+                        raise EquationParseError(f"Invalid number of arguments for {name}")
+                    base = ExactNumber(10) if name == "log10" else ExactNumber(2)
+                    return self.node(_function("log", arguments[0], base))
                 if name not in _FUNCTIONS:
                     raise UnsupportedExpressionError(f"Unsupported symbolic function {name!r}")
                 self.take("(")
@@ -2065,8 +2122,23 @@ def differentiate_symbolic(value, variable="x"):
             if derivative != ZERO:
                 terms.append(_mul(derivative, *(item for position, item in enumerate(value.factors) if position != index)))
         return _add(*terms)
-    if isinstance(value, Power) and isinstance(value.exponent, ExactNumber):
-        return _mul(value.exponent, _pow(value.base, _add(value.exponent, NEG_ONE)), differentiate_symbolic(value.base, variable))
+    if isinstance(value, Power):
+        if variable not in value.exponent.variables:
+            return _mul(
+                value.exponent,
+                _pow(value.base, _add(value.exponent, NEG_ONE)),
+                differentiate_symbolic(value.base, variable),
+            )
+        ln_base = ONE if value.base == E else _function("ln", value.base)
+        if variable not in value.base.variables:
+            return _mul(value, ln_base, differentiate_symbolic(value.exponent, variable))
+        return _mul(
+            value,
+            _add(
+                _mul(differentiate_symbolic(value.exponent, variable), ln_base),
+                _mul(value.exponent, differentiate_symbolic(value.base, variable), _pow(value.base, NEG_ONE)),
+            ),
+        )
     if isinstance(value, SymbolicFunction) and len(value.arguments) == 1:
         argument = value.arguments[0]
         derivative = differentiate_symbolic(argument, variable)
@@ -2074,13 +2146,75 @@ def differentiate_symbolic(value, variable="x"):
             "sin": _function("cos", argument),
             "cos": _neg(_function("sin", argument)),
             "tan": _pow(_function("cos", argument), ExactNumber(-2)),
+            "asin": _pow(_add(ONE, _neg(_pow(argument, ExactNumber(2)))), ExactNumber(-1, 2)),
+            "acos": _neg(_pow(_add(ONE, _neg(_pow(argument, ExactNumber(2)))), ExactNumber(-1, 2))),
+            "atan": _pow(_add(ONE, _pow(argument, ExactNumber(2))), NEG_ONE),
             "exp": _function("exp", argument),
             "ln": _pow(argument, NEG_ONE),
             "sqrt": _mul(ExactNumber(1, 2), _pow(argument, ExactNumber(-1, 2))),
         }.get(value.name)
         if outer is not None:
             return _mul(outer, derivative)
+    if isinstance(value, SymbolicFunction) and value.name == "log" and len(value.arguments) == 2:
+        argument, base = value.arguments
+        return differentiate_symbolic(
+            _mul(_function("ln", argument), _pow(_function("ln", base), NEG_ONE)),
+            variable,
+        )
     raise UnsupportedExpressionError(f"Cannot symbolically differentiate {value}")
+
+
+def _linear_slope(expression: SymbolicExpression, variable: str) -> Optional[SymbolicExpression]:
+    try:
+        slope = differentiate_symbolic(expression, variable)
+    except UnsupportedExpressionError:
+        return None
+    if slope == ZERO or variable in slope.variables:
+        return None
+    return slope
+
+
+def integrate_symbolic(value, variable="x"):
+    """Compute an exact symbolic antiderivative (without + C) for supported expressions."""
+    value = to_symbolic(value)
+    variable = variable.name if hasattr(variable, "name") else variable
+    if variable not in value.variables:
+        return _mul(value, Symbol(variable))
+    if isinstance(value, Symbol) and value.name == variable:
+        return _mul(ExactNumber(1, 2), _pow(value, ExactNumber(2)))
+    if isinstance(value, Add):
+        return _add(*(integrate_symbolic(item, variable) for item in value.terms))
+    if isinstance(value, Multiply):
+        constants = [factor for factor in value.factors if variable not in factor.variables]
+        dependent = [factor for factor in value.factors if variable in factor.variables]
+        if constants:
+            return _mul(*constants, integrate_symbolic(_mul(*dependent), variable))
+    if isinstance(value, Power):
+        if variable not in value.exponent.variables:
+            slope = _linear_slope(value.base, variable)
+            if slope is not None:
+                if value.exponent == NEG_ONE:
+                    return _mul(_pow(slope, NEG_ONE), _function("ln", _function("abs", value.base)))
+                new_exponent = _add(value.exponent, ONE)
+                return _mul(_pow(_mul(slope, new_exponent), NEG_ONE), _pow(value.base, new_exponent))
+        elif variable not in value.base.variables:
+            slope = _linear_slope(value.exponent, variable)
+            if slope is not None:
+                ln_base = ONE if value.base == E else _function("ln", value.base)
+                return _mul(_pow(_mul(slope, ln_base), NEG_ONE), value)
+    if isinstance(value, SymbolicFunction) and len(value.arguments) == 1:
+        argument = value.arguments[0]
+        if value.name == "sqrt":
+            return integrate_symbolic(_pow(argument, ExactNumber(1, 2)), variable)
+        slope = _linear_slope(argument, variable)
+        if slope is not None:
+            if value.name == "sin":
+                return _mul(_neg(_pow(slope, NEG_ONE)), _function("cos", argument))
+            if value.name == "cos":
+                return _mul(_pow(slope, NEG_ONE), _function("sin", argument))
+            if value.name == "exp":
+                return _mul(_pow(slope, NEG_ONE), _function("exp", argument))
+    raise UnsupportedExpressionError(f"Cannot symbolically integrate {value}")
 
 
 def _split_symbolic_equation(equation):

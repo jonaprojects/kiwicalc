@@ -34,7 +34,10 @@ def test_function_conversion_by_classification():
 
 
 def test_function_derivative_and_integral_validation():
-    assert kw.Function("f()=3").derivative() == 0
+    zero_arg = kw.Function("f()=3").derivative()
+    assert isinstance(zero_arg, kw.Function)
+    assert zero_arg.num_of_variables == 0
+    assert zero_arg() == 0
     assert kw.Function("f(x,y)=x+y").partial_derivative(("x",))(2, 3) == 1
     with pytest.raises(ValueError):
         kw.Function("f(x,y)=x+y").derivative()

@@ -26,19 +26,24 @@ def test_function_conversion_and_calculus_unavailable_paths(monkeypatch):
     function._Function__func_expression = "log2(x)"
     assert isinstance(function.toIExpression(), kw.Log)
 
-    no_expression = kw.Function("f(x)=x")
-    monkeypatch.setattr(no_expression, "toIExpression", lambda: None)
-    no_expression._Function__classification = kw.Function.Classification.trigonometric
-    assert no_expression.derivative() is None
-    assert no_expression.integral() is None
+    unsupported = kw.Function("f(x)=floor(x)")
+    monkeypatch.setattr(unsupported, "toIExpression", lambda: None)
+    with pytest.raises(ValueError):
+        unsupported.derivative()
+    with pytest.raises(NotImplementedError):
+        unsupported.integral()
 
     command = kw.Function("f()=2")
-    assert command.partial_derivative(("x",)) == 0
-    assert kw.Function("f(x)=x").partial_derivative(("x",))() == 1
+    with pytest.raises(ValueError):
+        command.partial_derivative(("x",))
+    univariate_partial = kw.Function("f(x)=x").partial_derivative(("x",))
+    assert univariate_partial.variables == ["x"]
+    assert univariate_partial(5) == 1
 
-    multi = kw.Function("f(x,y)=x+y")
+    multi = kw.Function("f(x,y)=floor(x)+y")
     monkeypatch.setattr(multi, "toIExpression", lambda: None)
-    assert multi.partial_derivative(("x",)) is None
+    with pytest.raises(ValueError):
+        multi.partial_derivative(("x",))
 
 
 def test_function_range_random_and_plot_dispatch_edges(monkeypatch):

@@ -222,18 +222,33 @@ def formatted_expression(expression: str, variables, constants=(), format_abs=Fa
     if format_factorial:
         expression = handle_factorial(expression)
     expressions = split_expression(expression.replace('^', '**'))
-    modified_variables = list(variables) + list(constants)
+    safe_functions, safe_constants = _safe_math_namespace()
+    protected_names = set(variables) | set(constants) | set(safe_functions) | set(safe_constants)
+    modified_variables = list(variables) + list(constants) + list(safe_functions)
     for index, expression in enumerate(expressions):
+        protected_ranges = []
+        for match in re.finditer(r'[A-Za-z_]\w*', expression):
+            token = match.group(0)
+            if token in protected_names or keyword.iskeyword(token):
+                protected_ranges.append((match.start(), match.end()))
         new_expression = ''
         occurrences = []
         for variable in modified_variables:
-            occurrences += [m.start() for m in re.finditer(variable, expression)]
+            if variable:
+                occurrences += [m.start() for m in re.finditer(re.escape(variable), expression)]
         for character_index in range(len(expression)):
-            " if expression[character_index] == '(' and character_index > 0 and expression[character_index - 1] not in (\n                    '+', '-', '*', '/', '%'):\n                new_expression += '*'\n            "
             new_expression += expression[character_index]
-            "if expression[character_index] == ')' and character_index < len(expression) - 1 and expression[\n                character_index + 1] not in ('+', '-', '*', '/', '%', '!'):\n                new_expression += '*'"
-            if character_index + 1 in occurrences and (expression[character_index].isdigit() or expression[character_index].isalpha()) and (expression[character_index] + expression[character_index + 1] not in modified_variables):
-                new_expression += '*'
+            next_index = character_index + 1
+            if next_index in occurrences and (expression[character_index].isdigit() or expression[character_index].isalpha()) and (expression[character_index] + expression[next_index] not in modified_variables):
+                inside_protected = any(start <= character_index and next_index < end for start, end in protected_ranges)
+                scientific_exponent = (
+                    expression[character_index].isdigit()
+                    and expression[next_index] in ('e', 'E')
+                    and next_index + 1 < len(expression)
+                    and (expression[next_index + 1].isdigit() or expression[next_index + 1] in ('+', '-'))
+                )
+                if not inside_protected and not scientific_exponent:
+                    new_expression += '*'
         expressions[index] = new_expression
     return ''.join(expressions)
 

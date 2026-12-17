@@ -49,13 +49,11 @@ def test_expression_evaluation_substitution_and_supported_derivatives():
     assert expression.variables == {"x"}
     assert math.isfinite(complex(expression.evaluate({"x": 2})).real)
     assert not expression.substitute({"x": 2}).variables
-    for source in ("3", "pi", "y", "x^3", "x*y", "sin(x)", "cos(x)", "tan(x)", "exp(x)", "ln(x)", "sqrt(x)"):
+    for source in ("3", "pi", "y", "x^3", "x*y", "sin(x)", "cos(x)", "tan(x)", "asin(x)", "acos(x)", "atan(x)", "exp(x)", "ln(x)", "sqrt(x)", "x^x"):
         derivative = kw.differentiate_symbolic(source, "x")
         assert isinstance(derivative, kw.SymbolicExpression)
     with pytest.raises(kw.UnsupportedExpressionError):
-        kw.differentiate_symbolic("asin(x)", "x")
-    with pytest.raises(kw.UnsupportedExpressionError):
-        kw.differentiate_symbolic("x^x", "x")
+        kw.differentiate_symbolic("abs(x)", "x")
 
 
 def test_symbolic_adapters_cover_numbers_and_errors():

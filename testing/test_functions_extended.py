@@ -21,7 +21,9 @@ def test_function_calculus_and_ranges():
     function = kw.Function("f(x)=x^2+2x+1")
     assert function.derivative()(3) == pytest.approx(8)
     integral = function.integral()
-    assert integral.derivative().when(x=3).try_evaluate() == pytest.approx(function(3), abs=1e-4)
+    assert isinstance(integral, kw.Function)
+    assert integral.variables == ["x"]
+    assert integral.derivative()(3) == pytest.approx(function(3), abs=1e-4)
     assert list(function.range_gen(0, 2, 1)) == [(0, 1), (1, 4), (2, 9)]
     assert function.range(0, 2, 1) == ([0, 1, 2], [1, 4, 9])
 
@@ -63,10 +65,22 @@ def test_function_serialization_and_copy(tmp_path):
 def test_function_sequence_protocol_and_context_manager():
     function = kw.Function("f(x,y)=x+y")
     assert function[0] == "x"
-    function[0] = "a"
+    with pytest.warns(DeprecationWarning):
+        function[0] = "a"
+    assert function.variables == ["a", "y"]
+    assert function.function_signature == "f(a,y)"
+    assert function.function_expression == "a+y"
     assert function(2, 3) == 5
-    del function[1]
-    assert function.variables == ["a"]
+    with pytest.warns(DeprecationWarning), pytest.raises(ValueError):
+        del function[1]
+    assert function.variables == ["a", "y"]
+
+    unused_parameter = kw.Function("f(x,y)=x+1")
+    with pytest.warns(DeprecationWarning):
+        del unused_parameter[1]
+    assert unused_parameter.variables == ["x"]
+    assert unused_parameter.num_of_variables == 1
+    assert unused_parameter(4) == 5
 
     with kw.Function("f(x)=2x") as active:
         assert active(3) == 6
@@ -114,7 +128,8 @@ def test_function_collection_operations(monkeypatch):
     assert collection.variables == {"x"}
     assert collection.num_of_variables == 1
     derivatives = collection.derivatives()
-    assert derivatives[0]() == 1
+    assert derivatives[0].variables == ["x"]
+    assert derivatives[0](3) == 1
     assert derivatives[1](3) == 6
     assert len(list(collection.filter(lambda function: function(2) > 2))) == 1
     assert list(collection) == collection.functions

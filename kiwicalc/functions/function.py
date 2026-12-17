@@ -1,4 +1,5 @@
 from __future__ import annotations
+import io
 import math
 import random
 import json
@@ -6,6 +7,7 @@ import keyword
 import warnings
 import inspect
 import re
+import tokenize
 from enum import Enum
 from typing import Union, Tuple, List, Optional, Any, Callable, Iterator, Iterable, Set
 import numpy as np
@@ -124,6 +126,66 @@ def _callable_parameter_names(function):
             raise TypeError('Callables with required keyword-only parameters are not supported by Function')
     return positional
 
+
+def _validate_variable_names(variables):
+    validated = []
+    seen = set()
+    for name in variables:
+        if not isinstance(name, str):
+            raise TypeError('Function variable names must be strings')
+        if not name.isidentifier() or keyword.iskeyword(name) or name.startswith('__'):
+            raise ValueError(f'Invalid variable name: {name!r}')
+        if name in seen:
+            raise ValueError(f'Duplicate variable name: {name!r}')
+        seen.add(name)
+        validated.append(name)
+    return tuple(validated)
+
+
+def _rename_expression_variables(expression, rename_map, target_variables):
+    try:
+        tokens = list(tokenize.generate_tokens(io.StringIO(expression).readline))
+    except (IndentationError, tokenize.TokenError) as error:
+        raise ValueError(f'Invalid mathematical expression: {error}') from error
+    significant = [
+        token for token in tokens
+        if token.type not in {
+            tokenize.ENCODING, tokenize.ENDMARKER, tokenize.INDENT,
+            tokenize.DEDENT, tokenize.NEWLINE, tokenize.NL,
+        }
+    ]
+    replacements = []
+    target_set = set(target_variables)
+    for index, token in enumerate(significant):
+        if token.type != tokenize.NAME or keyword.iskeyword(token.string):
+            continue
+        previous = significant[index - 1].string if index else None
+        following = significant[index + 1].string if index + 1 < len(significant) else None
+        if previous == '.' or following == '.':
+            continue
+        if following == '(':
+            if token.string in target_set:
+                raise ValueError(
+                    f'Variable name {token.string!r} conflicts with a function call in the expression'
+                )
+            continue
+        if token.string in rename_map:
+            start_line, start_col = token.start
+            end_line, end_col = token.end
+            if start_line != 1 or end_line != 1:
+                raise ValueError('Multi-line expressions are not supported for variable renaming')
+            replacements.append((start_col, end_col, rename_map[token.string]))
+    if not replacements:
+        return expression
+    pieces = []
+    cursor = 0
+    for start_col, end_col, replacement in replacements:
+        pieces.append(expression[cursor:start_col])
+        pieces.append(replacement)
+        cursor = end_col
+    pieces.append(expression[cursor:])
+    return ''.join(pieces)
+
 class Function(IPlottable, IScatterable):
     arithmetic_operations = ('+', '-')
 
@@ -152,15 +214,16 @@ class Function(IPlottable, IScatterable):
         self.__analyzed = None
         self.__source_kind = None
         if isinstance(func, str):
-            (self.__func_signature, self.__func_expression, self.__variables,
+            (self.__func_signature, self.__func_expression, variables,
              display_expression) = _parse_function_string(func)
+            self.__variables = tuple(variables)
             self.__func = f'{self.__func_signature}={display_expression}'
             self.__num_of_variables, self.__classification = (len(self.__variables), None)
             self.__lambda_expression = self.__to_lambda()
             self.classify_function()
             self.__source_kind = 'string'
         elif isinstance(func, Function):
-            self.__variables = list(func.__variables)
+            self.__variables = tuple(func.__variables)
             self.__num_of_variables = func.__num_of_variables
             self.__lambda_expression = func.__lambda_expression
             self.__func_expression = func.__func_expression
@@ -169,9 +232,9 @@ class Function(IPlottable, IScatterable):
             self.__classification = func.__classification
             self.__source_kind = func.__source_kind
         elif isinstance(func, IExpression) or _is_native_symbolic_expression(func):
-            self.__variables = _ordered_expression_variables(func)
+            self.__variables = tuple(_ordered_expression_variables(func))
             self.__num_of_variables = len(self.__variables)
-            expression_text = func.python_syntax() if isinstance(func, IExpression) else str(func)
+            expression_text = func.python_syntax()
             self.__func_expression = _normalized_function_expression(expression_text)
             variable_names = ','.join(self.__variables)
             self.__func_signature = f'f({variable_names})'
@@ -181,7 +244,7 @@ class Function(IPlottable, IScatterable):
             self.classify_function()
             self.__source_kind = 'expression'
         elif callable(func) and not inspect.isclass(func):
-            self.__variables = _callable_parameter_names(func)
+            self.__variables = tuple(_callable_parameter_names(func))
             self.__num_of_variables = len(self.__variables)
             self.__lambda_expression = func
             callable_name = getattr(func, '__name__', type(func).__name__)
@@ -215,7 +278,7 @@ class Function(IPlottable, IScatterable):
 
     @property
     def variables(self):
-        return self.__variables
+        return list(self.__variables)
 
     @property
     def num_of_variables(self):
@@ -349,50 +412,110 @@ class Function(IPlottable, IScatterable):
             raise ValueError("Cannot convert the function to an algebraic expression! Either the method is invalid, or it's not supported yet for this feature. Wait for next versions!")
             return None
 
-    def derivative(self) -> 'Optional[Union[Function, int, float]]':
+    def __symbolic_expression(self):
+        from kiwicalc.equations.symbolic import parse_symbolic
+        return parse_symbolic(self.__func_expression)
+
+    def __validate_partial_variables(self, variables: Union[str, Iterable[str]]) -> List[str]:
+        if isinstance(variables, str):
+            requested = [variables]
+        elif isinstance(variables, Iterable):
+            requested = list(variables)
+        else:
+            raise TypeError('variables must be a variable name or iterable of variable names')
+        if not requested:
+            raise ValueError('At least one variable is required for partial_derivative()')
+        for variable in requested:
+            if not isinstance(variable, str):
+                raise TypeError('Partial derivative variable names must be strings')
+            if variable not in self.__variables:
+                raise ValueError(f'Unknown variable {variable!r} for function {self.__func_signature}')
+        return requested
+
+    def derivative(self) -> 'Function':
+        """Compute the exact symbolic derivative of a 0- or 1-variable Function.
+
+        Always returns a ``Function`` preserving the original signature and arity
+        (for example, ``f(x)=3`` differentiates to ``f(x)=0`` and ``f(x)=2x+1``
+        differentiates to ``f(x)=2``).
         """
-        Try to compute the derivative of the function. If not successful - return None
-        :return: a string representation of the derivative of the function
-        """
+        if self.__source_kind == 'callable':
+            raise TypeError('Cannot symbolically differentiate a callable-backed Function')
         num_of_variables = self.__num_of_variables
         if num_of_variables == 0:
-            return 0
-        elif num_of_variables == 1:
-            poly_types = [self.Classification.linear, self.Classification.quadratic, self.Classification.polynomial]
-            if self.__classification in poly_types:
-                poly_string = Poly(self.__func_expression).derivative().__str__()
-                return Function(poly_string)
-            my_expression = self.toIExpression()
-            if my_expression is None or not hasattr(my_expression, 'derivative'):
-                return None
-            return Function(my_expression.derivative())
-        else:
+            return Function(f'{self.__func_signature}=0')
+        if num_of_variables > 1:
             raise ValueError('Use the partial_derivative() method for functions with multiple variables')
+        from kiwicalc.equations.symbolic import differentiate_symbolic
+        from kiwicalc.parsing.errors import EquationParseError, UnsupportedExpressionError
+        try:
+            derived = differentiate_symbolic(self.__symbolic_expression(), self.__variables[0])
+            return Function(f'{self.__func_signature}={derived.python_syntax()}')
+        except (EquationParseError, UnsupportedExpressionError):
+            pass
+        my_expression = self.toIExpression()
+        if my_expression is None or not hasattr(my_expression, 'derivative'):
+            raise ValueError(f'Cannot compute symbolic derivative for {self.__func}')
+        derived = my_expression.derivative()
+        if derived is None:
+            raise ValueError(f'Cannot compute symbolic derivative for {self.__func}')
+        derived_text = derived.python_syntax() if isinstance(derived, IExpression) else str(derived)
+        return Function(f'{self.__func_signature}={derived_text}')
 
-    def partial_derivative(self, variables: Iterable) -> 'Optional[Union[Function, int, float]]':
-        """Experimental Feature: Try to compute the partial derivative of the function."""
+    def partial_derivative(self, variables: Union[str, Iterable[str]]) -> 'Function':
+        """Compute the exact symbolic partial derivative with respect to declared variables.
+
+        Validates that every requested variable belongs to this function and returns
+        a ``Function`` preserving the original signature and arity.
+        """
+        if self.__source_kind == 'callable':
+            raise TypeError('Cannot symbolically differentiate a callable-backed Function')
+        requested = self.__validate_partial_variables(variables)
+        from kiwicalc.equations.symbolic import differentiate_symbolic
+        from kiwicalc.parsing.errors import EquationParseError, UnsupportedExpressionError
+        try:
+            derived = self.__symbolic_expression()
+            for variable in requested:
+                derived = differentiate_symbolic(derived, variable)
+            return Function(f'{self.__func_signature}={derived.python_syntax()}')
+        except (EquationParseError, UnsupportedExpressionError):
+            pass
+        my_expression = self.toIExpression()
+        if my_expression is None or not hasattr(my_expression, 'partial_derivative'):
+            raise ValueError(f'Cannot compute symbolic partial derivative for {self.__func}')
+        derived = my_expression.partial_derivative(requested)
+        if derived is None:
+            raise ValueError(f'Cannot compute symbolic partial derivative for {self.__func}')
+        derived_text = derived.python_syntax() if isinstance(derived, IExpression) else str(derived)
+        return Function(f'{self.__func_signature}={derived_text}')
+
+    def integral(self) -> 'Function':
+        """Compute an exact symbolic antiderivative (without + C) of a 1-variable Function.
+
+        Returns a ``Function`` preserving the original signature and arity.
+        """
+        if self.__source_kind == 'callable':
+            raise TypeError('Cannot symbolically integrate a callable-backed Function')
         num_of_variables = self.__num_of_variables
         if num_of_variables == 0:
-            return 0
-        elif num_of_variables == 1:
-            return self.derivative()
-        else:
-            my_expression = self.toIExpression()
-            if my_expression is None or not hasattr(my_expression, 'partial_derivative'):
-                return None
-            derivative = my_expression.partial_derivative(variables)
-            signature = ','.join(self.__variables)
-            return Function(f'f({signature})={derivative}')
-
-    def integral(self) -> 'Optional[Union[Function, int, float]]':
-        """Computing the integral of the function. Currently without adding C"""
-        num_of_variables = self.__num_of_variables
+            raise ValueError('Cannot integrate a function without variables')
         if num_of_variables > 1:
             raise ValueError('Integrals with multiple variables are not supported yet')
+        from kiwicalc.equations.symbolic import integrate_symbolic
+        from kiwicalc.parsing.errors import EquationParseError, UnsupportedExpressionError
+        try:
+            antiderivative = integrate_symbolic(self.__symbolic_expression(), self.__variables[0])
+            return Function(f'{self.__func_signature}={antiderivative.python_syntax()}')
+        except (EquationParseError, UnsupportedExpressionError):
+            pass
         my_expression = self.toIExpression()
         if my_expression is None or not hasattr(my_expression, 'integral'):
-            return None
-        return my_expression.integral()
+            raise NotImplementedError(f'Cannot compute symbolic integral for {self.__func}')
+        integrated = my_expression.integral()
+        if integrated is None:
+            raise NotImplementedError(f'Cannot compute symbolic integral for {self.__func}')
+        integrated_text = integrated.python_syntax() if isinstance(integrated, IExpression) else str(integrated)
+        return Function(f'{self.__func_signature}={integrated_text}')
 
     def to_dict(self):
         if self.__source_kind == 'callable':
@@ -650,7 +773,11 @@ class Function(IPlottable, IScatterable):
         if self.__classification not in (self.Classification.quadratic, self.Classification.polynomial, self.Classification.linear):
             raise NotImplementedError
         first_derivative = self.derivative()
-        if not isinstance(first_derivative, Function) or first_derivative.num_of_variables == 0:
+        if (
+            not isinstance(first_derivative, Function)
+            or first_derivative.num_of_variables == 0
+            or first_derivative.classification is self.Classification.constant
+        ):
             return ([], [])
         second_derivative = first_derivative.derivative()
         derivative_roots = solve_polynomial(first_derivative.coefficients()) or []
@@ -670,7 +797,7 @@ class Function(IPlottable, IScatterable):
         return (max_points, min_points)
 
     def incline_and_decline(self):
-        return NotImplementedError
+        raise NotImplementedError('incline_and_decline() is not implemented yet')
 
     def chain(self, other_func: 'Optional[Function,str]'):
         if isinstance(other_func, Function):
@@ -712,17 +839,81 @@ class Function(IPlottable, IScatterable):
         :return: returns the variable name in the index, or the variable names in the indices in case of slicing
         """
         if isinstance(item, slice):
-            start = item.start
-            step = 1 if item.step is None else item.step
-            return [self.__variables[i] for i in range(start, item.stop, step)]
+            return list(self.__variables[item])
         elif isinstance(item, int):
             return self.__variables[item]
 
+    def __rebuild_with_variables(self, new_variables, rename_map=None):
+        validated_variables = _validate_variable_names(new_variables)
+        func_name = self.__func_signature.split('(', 1)[0]
+        new_signature = f"{func_name}({','.join(validated_variables)})"
+        if self.__source_kind == 'callable':
+            if len(validated_variables) != len(self.__variables):
+                raise TypeError('Cannot change the number of variables of a callable-backed Function')
+            self.__variables = validated_variables
+            self.__num_of_variables = len(validated_variables)
+            self.__func_signature = new_signature
+            self.__func = f'{new_signature}=<{self.__func_expression}>'
+            self.__analyzed = None
+            self.classify_function()
+            return
+        new_expression = _rename_expression_variables(
+            self.__func_expression,
+            rename_map or {},
+            validated_variables,
+        )
+        new_lambda = to_lambda(
+            new_expression,
+            validated_variables,
+            list(TRIGONOMETRY_CONSTANTS.keys()) + list(MATHEMATICAL_CONSTANTS.keys()),
+            format_abs=True,
+            format_factorial=True,
+        )
+        self.__variables = validated_variables
+        self.__num_of_variables = len(validated_variables)
+        self.__func_expression = new_expression
+        self.__func_signature = new_signature
+        self.__func = f'{new_signature}={new_expression}'
+        self.__lambda_expression = new_lambda
+        self.__analyzed = None
+        self.classify_function()
+
     def __setitem__(self, key, value):
-        return self.__variables.__setitem__(key, value)
+        warnings.warn(
+            'Mutating Function variables via item assignment is deprecated; construct a new Function instead.',
+            DeprecationWarning,
+            stacklevel=2,
+        )
+        updated = list(self.__variables)
+        if isinstance(key, slice):
+            if isinstance(value, (str, bytes)) or not isinstance(value, Iterable):
+                raise TypeError('Slice assignment requires an iterable of variable names')
+            new_slice = list(value)
+            old_slice = updated[key]
+            if len(new_slice) != len(old_slice):
+                raise ValueError('Cannot change the number of variables via slice assignment')
+            updated[key] = new_slice
+            rename_map = dict(zip(old_slice, new_slice))
+        elif isinstance(key, int):
+            old_name = updated[key]
+            updated[key] = value
+            rename_map = {old_name: value}
+        else:
+            raise TypeError(f'Function indices must be integers or slices, not {type(key).__name__}')
+        self.__rebuild_with_variables(updated, rename_map=rename_map)
 
     def __delitem__(self, key):
-        return self.__variables.__delitem__(key)
+        warnings.warn(
+            'Deleting Function variables via item deletion is deprecated; construct a new Function instead.',
+            DeprecationWarning,
+            stacklevel=2,
+        )
+        updated = list(self.__variables)
+        if isinstance(key, (int, slice)):
+            del updated[key]
+        else:
+            raise TypeError(f'Function indices must be integers or slices, not {type(key).__name__}')
+        self.__rebuild_with_variables(updated)
 
     def __eq__(self, other):
         """ when equating between 2 functions, a list of the approximations of their intersections will be returned
@@ -807,29 +998,33 @@ class Function(IPlottable, IScatterable):
 
 class FunctionCollection(IPlottable, IScatterable):
 
+    @staticmethod
+    def _coerce_function(func, *, gen_copies: bool = False) -> Function:
+        if isinstance(func, Function):
+            return func.__copy__() if gen_copies else func
+        if (
+            isinstance(func, (str, IExpression))
+            or _is_native_symbolic_expression(func)
+            or (callable(func) and not inspect.isclass(func) and not isinstance(func, FunctionCollection))
+        ):
+            return Function(func)
+        raise TypeError(
+            f"Invalid type {type(func)}. Allowed types are Function, str, KiwiCalc expression, or fixed-arity callable"
+        )
+
     def __init__(self, *functions, gen_copies=False):
-        self._functions = []
+        validated = []
         for func in functions:
-            if isinstance(func, str) or is_lambda(func):
-                self._functions.append(Function(func))
-            elif isinstance(func, Function):
-                if gen_copies:
-                    self._functions.append(func.__copy__())
-                else:
-                    self._functions.append(func)
-            elif isinstance(func, (FunctionChain, FunctionCollection)):
-                if all((isinstance(f, Function) for f in func)):
-                    for f in func:
-                        if gen_copies:
-                            self._functions.append(f.__copy__())
-                        else:
-                            self._functions.append(f)
-                else:
-                    pass
+            if isinstance(func, FunctionCollection):
+                for member in func:
+                    validated.append(self._coerce_function(member, gen_copies=gen_copies))
+            else:
+                validated.append(self._coerce_function(func, gen_copies=gen_copies))
+        self._functions = validated
 
     @property
     def functions(self):
-        return self._functions
+        return list(self._functions)
 
     @property
     def num_of_functions(self):
@@ -855,18 +1050,13 @@ class FunctionCollection(IPlottable, IScatterable):
         return not self._functions
 
     def add_function(self, func: Union[Function, str]):
-        if isinstance(func, Function):
-            self._functions.append(func)
-        elif isinstance(func, str):
-            self._functions.append(Function(func))
-        else:
-            raise TypeError(f"Invalid type {type(func)}. Allowed types for this method are 'str' and 'Function'")
+        self._functions.append(self._coerce_function(func))
 
     def extend(self, functions: Iterable[Union[Function, str]]):
-        for function in functions:
-            if isinstance(function, str):
-                function = Function(function)
-            self._functions.append(function)
+        if isinstance(functions, (str, bytes)) or not isinstance(functions, Iterable):
+            raise TypeError('extend() expects an iterable of functions, not a single string or non-iterable')
+        validated = [self._coerce_function(function) for function in functions]
+        self._functions.extend(validated)
 
     def values(self, *args, **kwargs):
         return [function(*args, **kwargs) for function in self._functions]
@@ -898,17 +1088,8 @@ class FunctionCollection(IPlottable, IScatterable):
     def __len__(self):
         return len(self._functions)
 
-    def __iter__(self):
-        self.__index = 0
-        return self
-
-    def __next__(self):
-        if self.__index < len(self._functions):
-            value = self._functions[self.__index]
-            self.__index += 1
-            return value
-        else:
-            raise StopIteration
+    def __iter__(self) -> Iterator[Function]:
+        return iter(tuple(self._functions))
 
     def __getitem__(self, item):
         selected = self._functions.__getitem__(item)
