@@ -127,6 +127,31 @@ def _callable_parameter_names(function):
     return positional
 
 
+def _validate_range_spec(start, end, step):
+    for name, value in (('start', start), ('end', end), ('step', step)):
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise TypeError(f'{name} must be a real number, got {type(value).__name__}')
+        if not math.isfinite(value):
+            raise ValueError(f'{name} must be finite, got {value!r}')
+    if step == 0:
+        raise ValueError('Range step cannot be zero')
+    if start < end and step < 0:
+        raise ValueError('Range step must be positive when start < end')
+    if start > end and step > 0:
+        raise ValueError('Range step must be negative when start > end')
+
+
+def _iter_range_values(start, end, step):
+    _validate_range_spec(start, end, step)
+    if step > 0:
+        yield from decimal_range(start, end, step)
+    else:
+        current = start
+        while current >= end:
+            yield current
+            current += step
+
+
 def _validate_variable_names(variables):
     validated = []
     seen = set()
@@ -355,8 +380,9 @@ class Function(IPlottable, IScatterable):
                 return None
             except ValueError:
                 return None
-            except OverflowError or MemoryError:
+            except (OverflowError, MemoryError):
                 warnings.warn(f"The operation on the parameters: '{parameters}' have exceeded python's limitations ( too big )")
+                return None
         else:
             warnings.warn("Couldn't compute the expression entered! Check for typos and invalid syntax.Valid working examples: f(x) = x^2 + 8 , g(x,y) = sin(x) + 3sin(y)")
             return None
@@ -379,7 +405,9 @@ class Function(IPlottable, IScatterable):
         if self.__num_of_variables > 1:
             warnings.warn('Cannot give the range of functions with more than one variable!')
             return
-        for val in decimal_range(start, end, step):
+        if self.__num_of_variables == 0:
+            raise ValueError('Cannot compute range for a function without variables')
+        for val in _iter_range_values(start, end, step):
             yield (val, self.compute_value(val))
 
     def toIExpression(self):
@@ -551,42 +579,51 @@ class Function(IPlottable, IScatterable):
 
     def range(self, start: float, end: float, step: float, round_results: bool=False):
         """
-        fetches all the valid values of a function in the specified range
-        :param start: the beginning of the range
-        :param end: the end of the range
-        :param step: the interval between each item in the range
-        :return: returns the values in the range, and their valid results
+        Fetches all valid (x, f(x)) values of a 1-variable function in the specified range.
+
+        Undefined evaluations (``None``) are omitted while keeping input and output lists
+        strictly aligned. Boolean predicate outputs are normalized to ``float``.
         """
-        if round_results:
-            values = [round_decimal(i) for i in decimal_range(start, end, step)]
-            results = [self.compute_value(i) for i in values]
-            for index, result in enumerate(results):
-                if result is not None:
-                    results[index] = round_decimal(result)
-        else:
-            values = [i for i in decimal_range(start, end, step)]
-            results = [self.compute_value(i) for i in values]
-        for index, result in enumerate(results):
+        if self.__num_of_variables != 1:
+            raise ValueError(f'range() requires a 1-variable function, got {self.__num_of_variables} variables')
+        values = []
+        results = []
+        for raw_x in _iter_range_values(start, end, step):
+            x_val = round_decimal(raw_x) if round_results else raw_x
+            result = self.compute_value(x_val)
             if result is None:
-                del results[index]
-                del values[index]
-            elif isinstance(result, bool):
-                results[index] = float(result)
+                continue
+            if isinstance(result, bool):
+                result = float(result)
+            elif round_results and isinstance(result, (int, float)):
+                result = round_decimal(result)
+            values.append(x_val)
+            results.append(result)
         return (values, results)
 
     def range_3d(self, x_start: float, x_end: float, x_step: float, y_start: float, y_end: float, y_step: float, round_results: bool=False):
+        """Fetches all valid (x, y, f(x, y)) points of a 2-variable function over a 2D grid."""
+        if self.__num_of_variables != 2:
+            raise ValueError(f'range_3d() requires a 2-variable function, got {self.__num_of_variables} variables')
+        _validate_range_spec(x_start, x_end, x_step)
+        _validate_range_spec(y_start, y_end, y_step)
+        x_grid = list(_iter_range_values(x_start, x_end, x_step))
+        y_grid = list(_iter_range_values(y_start, y_end, y_step))
         x_values, y_values, z_values = ([], [], [])
-        for x in decimal_range(x_start, x_end, x_step):
-            for y in decimal_range(y_start, y_end, y_step):
+        for x in x_grid:
+            for y in y_grid:
+                z = self.compute_value(x, y)
+                if z is None:
+                    continue
+                if isinstance(z, bool):
+                    z = float(z)
                 if round_results:
                     x_values.append(round_decimal(x))
                     y_values.append(round_decimal(y))
-                    z = self.compute_value(x, y)
-                    z_values.append(round_decimal(z))
+                    z_values.append(round_decimal(z) if isinstance(z, (int, float)) else z)
                 else:
                     x_values.append(x)
                     y_values.append(y)
-                    z = self.compute_value(x, y)
                     z_values.append(z)
         return (x_values, y_values, z_values)
 
