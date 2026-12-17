@@ -93,9 +93,10 @@ def test_function_search_roots_and_validation():
 def test_function_equality_dimension_and_type_contracts():
     assert kw.Function("f(x)=x+1") == "g(x)=x+1"
     assert kw.Function("f(x)=x+1") != kw.Function("g(x,y)=x+y")
-    assert kw.Function("f(x)=x+1") == (lambda x: x + 1)
-    with pytest.raises(TypeError):
-        kw.Function("f(x)=x") == object()
+    assert kw.Function("f(x)=x+1") != (lambda x: x + 1)
+    assert kw.Function("f(x)=x+1").is_numerically_equivalent(lambda x: x + 1)
+    assert (kw.Function("f(x)=x") == object()) is False
+    assert (kw.Function("f(x)=x") != object()) is True
 
 
 def test_function_chain_invalid_inputs():

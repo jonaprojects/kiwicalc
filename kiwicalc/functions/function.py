@@ -1,5 +1,7 @@
 from __future__ import annotations
+import ast
 import io
+import itertools
 import math
 import random
 import json
@@ -125,6 +127,28 @@ def _callable_parameter_names(function):
         elif parameter.kind is parameter.KEYWORD_ONLY and parameter.default is parameter.empty:
             raise TypeError('Callables with required keyword-only parameters are not supported by Function')
     return positional
+
+
+def _canonical_ast_signature(expression, variables):
+    from kiwicalc.core.utils import formatted_expression
+    formatted = formatted_expression(
+        expression,
+        variables,
+        list(TRIGONOMETRY_CONSTANTS.keys()) + list(MATHEMATICAL_CONSTANTS.keys()),
+        format_abs=True,
+        format_factorial=True,
+    )
+    tree = ast.parse(formatted, mode='eval')
+    rename_map = {name: f'_arg{index}' for index, name in enumerate(variables)}
+
+    class _AlphaRenamer(ast.NodeTransformer):
+        def visit_Name(self, node):
+            if isinstance(node.ctx, ast.Load) and node.id in rename_map:
+                return ast.copy_location(ast.Name(id=rename_map[node.id], ctx=ast.Load()), node)
+            return node
+
+    renamed = _AlphaRenamer().visit(tree)
+    return ast.dump(renamed, include_attributes=False)
 
 
 def _validate_range_spec(start, end, step):
@@ -952,38 +976,91 @@ class Function(IPlottable, IScatterable):
             raise TypeError(f'Function indices must be integers or slices, not {type(key).__name__}')
         self.__rebuild_with_variables(updated)
 
-    def __eq__(self, other):
-        """ when equating between 2 functions, a list of the approximations of their intersections will be returned
-        :rtype: list
-        """
-        if other is None:
-            return False
-        if isinstance(other, str):
+    def __structural_key(self):
+        if self.__source_kind == 'callable':
+            return ('callable', self.__variables, self.__lambda_expression)
+        from kiwicalc.equations.symbolic import Symbol
+        from kiwicalc.parsing.errors import EquationParseError, UnsupportedExpressionError
+        try:
+            symbolic = self.__symbolic_expression()
+            substitution = {
+                name: Symbol(f'_arg{index}')
+                for index, name in enumerate(self.__variables)
+            }
+            canonical = symbolic.substitute(substitution) if substitution else symbolic
+            return ('symbolic', self.__num_of_variables, canonical)
+        except (EquationParseError, UnsupportedExpressionError, ValueError):
+            return ('ast', self.__num_of_variables, _canonical_ast_signature(self.__func_expression, self.__variables))
+
+    def is_numerically_equivalent(
+        self,
+        other,
+        *,
+        points=None,
+        start: float = -5.0,
+        stop: float = 5.0,
+        samples: int = 21,
+        rtol: float = 1e-6,
+        atol: float = 1e-8,
+    ) -> bool:
+        """Deterministically test approximate numerical equivalence on sample points."""
+        if not isinstance(other, Function):
             other = Function(other)
-        if isinstance(other, Function):
-            if self.__num_of_variables != other.__num_of_variables:
-                return False
-            for _ in range(3):
-                values, results = self.random(as_tuple=True)
-                other_results = other.random(custom_values=values)
-                if results != other_results:
-                    return False
-            return self.__lambda_expression.__code__.co_code == other.__lambda_expression.__code__.co_code
-        elif is_lambda(other):
-            other_num_of_variables = other.__code__.co_argcount
-            if self.__num_of_variables != other_num_of_variables:
-                return False
-            for _ in range(3):
-                values = [random.randint(1, 10) for _ in range(other_num_of_variables)]
-                my_results, other_results = (self.compute_value(*values), other(*values))
-                if my_results != other_results:
-                    return False
-            return self.__lambda_expression.__code__.co_code == other.__code__.co_code
+        if self.__num_of_variables != other.__num_of_variables:
+            return False
+        if points is not None:
+            sample_points = [
+                tuple(point) if isinstance(point, (tuple, list)) else (point,)
+                for point in points
+            ]
+        elif self.__num_of_variables == 0:
+            sample_points = [()]
         else:
-            raise TypeError(f'Invalid type {type(other)} for equating, allowed types: Function,str,lambda expression')
+            if samples < 1:
+                raise ValueError('samples must be at least 1')
+            axis_samples = samples if self.__num_of_variables == 1 else max(2, min(samples, 5))
+            grid = np.linspace(start, stop, axis_samples).tolist()
+            sample_points = list(itertools.product(grid, repeat=self.__num_of_variables))
+        defined_count = 0
+        for point in sample_points:
+            left = self.compute_value(*point)
+            right = other.compute_value(*point)
+            if left is None and right is None:
+                continue
+            if left is None or right is None:
+                return False
+            defined_count += 1
+            if isinstance(left, bool) or isinstance(right, bool):
+                if bool(left) != bool(right):
+                    return False
+            elif isinstance(left, complex) or isinstance(right, complex):
+                if not (
+                    math.isclose(complex(left).real, complex(right).real, rel_tol=rtol, abs_tol=atol)
+                    and math.isclose(complex(left).imag, complex(right).imag, rel_tol=rtol, abs_tol=atol)
+                ):
+                    return False
+            elif not math.isclose(float(left), float(right), rel_tol=rtol, abs_tol=atol):
+                return False
+        return defined_count > 0
+
+    def __eq__(self, other):
+        """Deterministic structural equality between Function objects (or formula strings)."""
+        if isinstance(other, str):
+            try:
+                other = Function(other)
+            except (TypeError, ValueError):
+                return False
+        if not isinstance(other, Function):
+            return NotImplemented
+        if self.__num_of_variables != other.__num_of_variables:
+            return False
+        return self.__structural_key() == other.__structural_key()
 
     def __ne__(self, other):
-        return not self.__eq__(other)
+        result = self.__eq__(other)
+        if result is NotImplemented:
+            return NotImplemented
+        return not result
 
     def __to_lambda(self):
         """Returns a lambda expression from the function. You should use the lambda_expression property."""
