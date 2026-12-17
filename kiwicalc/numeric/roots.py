@@ -213,7 +213,7 @@ def __aberth_approximations(coefficients):
     n = len(coefficients) - 1
     radius = 1 + max(abs(value / coefficients[0]) for value in coefficients[1:])
     return np.asarray([radius * np.exp(2j * pi * (index + .37) / n)
-                       for index in range(n)], dtype=np.clongdouble)
+                       for index in range(n)], dtype=np.complex128)
 
 def __durandKerner_approximations(coefficients):
     n = len(coefficients) - 1
@@ -312,7 +312,7 @@ def aberth_method(f_0: Callable, f_1: Callable, coefficients, epsilon: float=1e-
         raise TypeError('f_0 and f_1 must be callable')
     if isinstance(coefficients, (str, bytes)):
         raise ValueError('coefficients must be a finite one-dimensional sequence')
-    values = np.asarray(list(coefficients), dtype=np.clongdouble)
+    values = np.asarray(list(coefficients), dtype=np.complex128)
     if values.ndim != 1 or not len(values) or not np.isfinite(values).all():
         raise ValueError('coefficients must be a finite one-dimensional sequence')
     nonzero = np.flatnonzero(values)
@@ -329,7 +329,7 @@ def aberth_method(f_0: Callable, f_1: Callable, coefficients, epsilon: float=1e-
         return {complex(-values[1] / values[0])}
     scale = max(abs(values))
     normalized = values / scale
-    guesses = np.asarray(__aberth_approximations(normalized), dtype=np.clongdouble)
+    guesses = np.asarray(__aberth_approximations(normalized), dtype=np.complex128)
     for _ in range(nmax):
         offsets = np.zeros_like(guesses)
         for k, z in enumerate(guesses):

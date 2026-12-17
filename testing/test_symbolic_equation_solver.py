@@ -201,7 +201,10 @@ def test_nonlinear_system_is_unresolved_or_uses_explicit_local_fallback():
     exact = kw.solve_equation_system(("x^2=2", "y=x"))
     assert exact.method == "symbolic" and exact.complete and len(exact.solutions) == 2
     pairs = sorted((numeric(item["x"]).real, numeric(item["y"]).real) for item in exact.solutions)
-    assert pairs == pytest.approx([(-math.sqrt(2), -math.sqrt(2)), (math.sqrt(2), math.sqrt(2))])
+    expected_pairs = [(-math.sqrt(2), -math.sqrt(2)), (math.sqrt(2), math.sqrt(2))]
+    assert len(pairs) == len(expected_pairs)
+    for actual_pair, expected_pair in zip(pairs, expected_pairs):
+        assert actual_pair == pytest.approx(expected_pair)
     inconsistent = kw.solve_equation_system(("x^2+y^2=1", "x*y=1"))
     assert inconsistent.status == "inconsistent" and inconsistent.complete
     result = kw.solve_equation_system(
