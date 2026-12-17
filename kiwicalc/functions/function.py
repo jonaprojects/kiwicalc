@@ -673,25 +673,24 @@ class Function(IPlottable, IScatterable):
 
     def plot(self, start: float=-10, stop: float=10, step: float=0.05, ymin: float=-10, ymax: float=10, text: str=None, others: 'Optional[Iterable[Function]]'=None, fig=None, ax=None, show_axis=True, show=True, formatText=True, values=None):
         """ plots the graph of the function using matplotlib.
-        currently operational only for 1 parameter functions """
+        currently operational only for 1 or 2 parameter functions """
         from kiwicalc.plotting.plots import plot_functions, plot_function, plot_function_3d
         if self.__num_of_variables == 1:
             if others is None:
-                plot_function(func=self.lambda_expression, start=start, stop=stop, step=step, ymin=ymin, ymax=ymax, title=text, show_axis=show_axis, show=show, fig=fig, ax=ax, formatText=formatText, values=values)
+                return plot_function(func=self.lambda_expression, start=start, stop=stop, step=step, ymin=ymin, ymax=ymax, title=text, show_axis=show_axis, show=show, fig=fig, ax=ax, formatText=formatText, values=values)
             else:
                 funcs = [func for func in others]
                 funcs.append(self)
-                plot_functions(funcs, start=start, stop=stop, step=step, ymin=ymin, ymax=ymax, show_axis=show_axis, title=text, show=show)
+                return plot_functions(funcs, start=start, stop=stop, step=step, ymin=ymin, ymax=ymax, show_axis=show_axis, title=text, show=show, fig=fig, ax=ax)
         elif self.__num_of_variables == 2:
-            plot_function_3d(given_function=self.lambda_expression, start=start, stop=stop, step=step)
+            return plot_function_3d(given_function=self.lambda_expression, start=start, stop=stop, step=step, fig=fig, ax=ax, show=show)
 
-    def scatter(self, start: float=-3, stop: float=3, step: float=0.3, show_axis=True, show=True):
-        from kiwicalc.plotting.plots import scatter_functions, scatter_function, scatter_function_3d
+    def scatter(self, start: float=-3, stop: float=3, step: float=0.3, show_axis=True, show=True, fig=None, ax=None):
         num_of_variables = len(self.__variables)
         if num_of_variables == 1:
-            self.scatter2d(start=start, step=step, show_axis=show_axis, show=show)
+            return self.scatter2d(start=start, stop=stop, step=step, show_axis=show_axis, show=show, fig=fig, ax=ax)
         elif num_of_variables == 2:
-            self.scatter3d(start=start, stop=stop, step=step, show=show)
+            return self.scatter3d(start=start, stop=stop, step=step, show=show, fig=fig, ax=ax)
         else:
             raise ValueError(f'Cannot scatter a function with {num_of_variables} variables')
 
@@ -699,11 +698,10 @@ class Function(IPlottable, IScatterable):
         from kiwicalc.plotting.plots import scatter_function_3d
         return scatter_function_3d(func=self.__lambda_expression, start=start, stop=stop, step=step, xlabel=xlabel, ylabel=ylabel, zlabel=zlabel, show=show, fig=fig, ax=ax, write_labels=write_labels, meshgrid=meshgrid, title=title)
 
-    def scatter2d(self, start: float=-15, stop: float=15, step: float=0.3, ymin=-15, ymax=15, show_axis=True, show=True, basic=True):
+    def scatter2d(self, start: float=-15, stop: float=15, step: float=0.3, ymin=-15, ymax=15, show_axis=True, show=True, basic=True, fig=None, ax=None):
         from kiwicalc.plotting.plots import scatter_function
         if basic:
-            scatter_function(self.__lambda_expression, start=start, stop=stop, step=step, ymin=ymin, ymax=ymax, show_axis=show_axis, show=show)
-            return
+            return scatter_function(self.__lambda_expression, start=start, stop=stop, step=step, ymin=ymin, ymax=ymax, show_axis=show_axis, show=show, fig=fig, ax=ax)
         values, results = self.range(start, stop, step, round_results=True)
         fig, ax = plt.subplots(figsize=(10, 8))
         ax.axis('equal')
@@ -861,6 +859,7 @@ class Function(IPlottable, IScatterable):
         raise NotImplementedError('incline_and_decline() is not implemented yet')
 
     def chain(self, other_func: 'Optional[Function,str]'):
+        from kiwicalc.functions.chain import FunctionChain
         if isinstance(other_func, Function):
             return FunctionChain(self, other_func)
         else:
@@ -1214,12 +1213,29 @@ class FunctionCollection(IPlottable, IScatterable):
     def __str__(self):
         return '\n'.join((f'{index + 1}. {function.__str__()}' for index, function in enumerate(self._functions)))
 
-    def plot(self, start: float=-10, stop: float=10, step: float=0.01, ymin: float=-10, ymax: float=10, text=None, show_axis=True, show=True):
+    def to_dict(self):
+        return {
+            'type': 'function_collection',
+            'functions': [function.to_dict() for function in self._functions],
+        }
+
+    def to_json(self):
+        return json.dumps(self.to_dict())
+
+    @classmethod
+    def from_dict(cls, data: dict):
+        if not isinstance(data, dict) or 'functions' not in data:
+            raise ValueError("Serialized FunctionCollection must be a dict with a 'functions' key")
+        return cls(*(Function.from_dict(item) for item in data['functions']))
+
+    @classmethod
+    def from_json(cls, json_string: str):
+        return cls.from_dict(json.loads(json_string))
+
+    def plot(self, start: float=-10, stop: float=10, step: float=0.01, ymin: float=-10, ymax: float=10, text=None, show_axis=True, show=True, fig=None, ax=None):
         from kiwicalc.plotting.plots import plot_functions
-        plot_functions(self._functions, start, stop, step, ymin, ymax, text, show_axis, show)
+        return plot_functions(self._functions, start, stop, step, ymin, ymax, text, show_axis=show_axis, show=show, fig=fig, ax=ax)
 
-    def scatter(self, start: float=-10, stop: float=10, step: float=0.01, ymin: float=-10, ymax: float=10, text=None, show_axis=True, show=True):
+    def scatter(self, start: float=-10, stop: float=10, step: float=0.01, ymin: float=-10, ymax: float=10, text=None, show_axis=True, show=True, fig=None, ax=None):
         from kiwicalc.plotting.plots import scatter_functions
-        scatter_functions(self._functions, start, stop, step, ymin, ymax, text, show_axis, show)
-
-from kiwicalc.functions.chain import FunctionChain
+        return scatter_functions(self._functions, start, stop, step, ymin, ymax, text, show_axis=show_axis, show=show, fig=fig, ax=ax)

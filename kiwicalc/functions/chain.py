@@ -78,6 +78,12 @@ class FunctionChain(FunctionCollection):
             self.add_function(func)
         return self
 
+    def to_dict(self):
+        return {
+            'type': 'function_chain',
+            'functions': [function.to_dict() for function in self._functions],
+        }
+
     def plot(self, start: float=-10, stop: float=10, step: float=0.01, ymin: float=-10, ymax: float=10, title=None, show_axis=True, show=True, fig=None, ax=None, formatText=False, values=None):
         from kiwicalc.plotting.plots import plot_function, plot_function_3d
         if not self._functions:
@@ -86,15 +92,15 @@ class FunctionChain(FunctionCollection):
         if num_of_variables == 0:
             raise ValueError('Cannot plot functions without any variables')
         elif num_of_variables == 1:
-            plot_function(self.execute_all, start=start, stop=stop, step=step, ymin=ymin, ymax=ymax, title=title, show_axis=show_axis, show=show, fig=fig, ax=ax, formatText=formatText, values=values)
+            return plot_function(self.execute_all, start=start, stop=stop, step=step, ymin=ymin, ymax=ymax, title=title, show_axis=show_axis, show=show, fig=fig, ax=ax, formatText=formatText, values=values)
         elif num_of_variables == 2:
-            return plot_function_3d(self.execute_all, start=start, stop=stop, step=step, ax=ax, fig=fig, meshgrid=values)
+            return plot_function_3d(self.execute_all, start=start, stop=stop, step=step, ax=ax, fig=fig, meshgrid=values, show=show)
         else:
             raise ValueError(f'Can only plot functions with one or two variables: found {num_of_variables}')
 
     def scatter(self, start: float=-10, stop: float=10, step: float=0.01, ymin: float=-10, ymax: float=10, title=None, show_axis=True, show=True, fig=None, ax=None, values=None):
         from kiwicalc.plotting.plots import scatter_function
-        scatter_function(func=self.execute_all, start=start, stop=stop, step=step, ymin=ymin, ymax=ymax, title=title, fig=None, ax=None)
+        return scatter_function(func=self.execute_all, start=start, stop=stop, step=step, ymin=ymin, ymax=ymax, title=title, show_axis=show_axis, show=show, fig=fig, ax=ax, values=values)
 
     def __getitem__(self, item):
         selected = self._functions.__getitem__(item)

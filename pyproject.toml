@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "kiwicalc"
-version = "1.0.1"
+version = "2.0.0"
 description = "A comprehensive Python library for mathematical calculations, calculus, geometry, and plotting"
 readme = "README.md"
 requires-python = ">=3.8"

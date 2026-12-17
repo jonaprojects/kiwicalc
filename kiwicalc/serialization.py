@@ -172,7 +172,8 @@ def surface_from_dict(data):
 
 
 def object_to_dict(obj):
-    from kiwicalc.functions.function import Function
+    from kiwicalc.functions.chain import FunctionChain
+    from kiwicalc.functions.function import Function, FunctionCollection
     from kiwicalc.geometry.curves import Curve2D, Curve3D
     from kiwicalc.geometry.points import Circle, Point2D, Point3D
     from kiwicalc.geometry.surfaces import Surface3D
@@ -205,6 +206,12 @@ def object_to_dict(obj):
         return {"kind": "curve", "data": curve_to_dict(obj)}
     if isinstance(obj, Surface3D):
         return {"kind": "surface", "data": surface_to_dict(obj)}
+    from kiwicalc.functions.chain import FunctionChain
+    from kiwicalc.functions.function import Function, FunctionCollection
+    if isinstance(obj, FunctionChain):
+        return {"kind": "function_chain", "data": obj.to_dict()}
+    if isinstance(obj, FunctionCollection):
+        return {"kind": "function_collection", "data": obj.to_dict()}
     if isinstance(obj, Function):
         function_data = obj.to_dict()
         return {"kind": "function", "expression": function_data["string"]}
@@ -229,7 +236,8 @@ def object_to_dict(obj):
 
 def object_from_dict(data):
     from kiwicalc.expressions.factory import create
-    from kiwicalc.functions.function import Function
+    from kiwicalc.functions.chain import FunctionChain
+    from kiwicalc.functions.function import Function, FunctionCollection
     from kiwicalc.geometry.points import Circle, Point2D, Point3D
     from kiwicalc.linalg.spaces import Surface
     from kiwicalc.equations.symbolic import (
@@ -243,6 +251,8 @@ def object_from_dict(data):
     if kind == "surface": return surface_from_dict(data["data"])
     if kind == "plane": return Surface(data["coefficients"], resolution=data.get("resolution", 80))
     if kind == "function": return Function(data["expression"])
+    if kind == "function_collection": return FunctionCollection.from_dict(data["data"])
+    if kind == "function_chain": return FunctionChain.from_dict(data["data"])
     if kind == "expression": return create(data["expression"])
     if kind == "symbolic_expression": return symbolic_from_dict(data["data"])
     if kind == "equation_solution": return EquationSolution.from_dict(data["data"])

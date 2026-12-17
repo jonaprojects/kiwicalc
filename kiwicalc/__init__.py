@@ -15,7 +15,10 @@ from kiwicalc.pdf import *
 # probability-theory helper after wildcard-compatible legacy modules load.
 from kiwicalc.probability.theory import combinations as combinations
 
+__version__ = "2.0.0"
+
 __all__ = [
+    '__version__',
     # Core
     'TRIGONOMETRY_CONSTANTS', 'MATHEMATICAL_CONSTANTS', 'IExpression', 'IVariable',
     'IPlottable', 'IScatterable', 'IPlottable3D', 'IScatterable3D',

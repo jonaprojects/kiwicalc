@@ -1,7 +1,31 @@
 # Changelog
 
-## Unreleased
+## 2.0.0
 
+- Bumped package version to `2.0.0` and exposed `kiwicalc.__version__` and
+  explicit `kiwicalc.functions.__all__` exports; eliminated the circular import
+  between `kiwicalc.functions.function` and `kiwicalc.functions.chain`.
+- Enforced `Function` and `FunctionCollection` invariants: copy-on-read
+  `variables` and `functions` properties, atomic deprecated item renaming and
+  deletion, centralized strict collection validation, and independent reentrant
+  collection iteration.
+- Unified `Function` calculus contracts: `derivative()`, `partial_derivative()`,
+  and `integral()` now consistently return `Function` objects preserving
+  original signatures and arity (including constant/linear derivatives and
+  linear Newton iteration), route through the native symbolic engine
+  (`differentiate_symbolic` / `integrate_symbolic`), validate partial-derivative
+  variables, and raise `NotImplementedError` from `incline_and_decline()`.
+- Fixed `Function.range()` dropping consecutive undefined points cleanly, fixed
+  `Function.range_3d(..., round_results=True)` at singularities, added step,
+  bound, and arity validation, and fixed `formatted_expression` splitting
+  registered function names (`asin`, `acos`, `atan`, `exp`).
+- Replaced nondeterministic random-point/bytecode `Function.__eq__` with
+  deterministic alpha-equivalent structural equality, added explicit
+  `Function.is_numerically_equivalent()`, and added `FunctionChain` stage-arity
+  validation and subchain support.
+- Updated `Function`, `FunctionCollection`, and `FunctionChain` plotting/scatter
+  methods to return Matplotlib artists and forward `fig`/`ax`/`show`, and added
+  JSON/dict serialization for `FunctionCollection` and `FunctionChain`.
 - Added the opt-in `explain()` facade for scalar equations and inequalities,
   with standard or detailed verified teaching steps and unchanged solver
   answers. Existing `steps=True` traces remain backward compatible.
