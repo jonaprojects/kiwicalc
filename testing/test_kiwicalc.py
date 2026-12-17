@@ -739,7 +739,7 @@ class TestFunction(unittest.TestCase):
         self.assertEqual(kw.Function("f(x) = x^2 + 6x + 8").toIExpression(), x ** 2 + 6 * x + 8)
         self.assertEqual(kw.Function("f(x) = sin(x) + cos(x)").toIExpression(), kw.Sin(x) + kw.Cos(x))
         self.assertEqual(kw.Function("f(x,y) = x+y").toIExpression(), x + y)
-        self.assertEqual(kw.Function("f(x) = sin(x)*cos(y)").toIExpression(), kw.Sin(x) * kw.Cos(y))
+        self.assertEqual(kw.Function("f(x,y) = sin(x)*cos(y)").toIExpression(), kw.Sin(x) * kw.Cos(y))
         # self.assertEqual(kw.Function("f(x) = sin(ln(x))").toIExpression(), kw.Sin(kw.Ln(x))) ** NOT SUPPORTED YET **
 
     def test_y_intersection(self):

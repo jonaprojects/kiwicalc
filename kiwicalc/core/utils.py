@@ -1,5 +1,6 @@
 from __future__ import annotations
 import ast
+import io
 import keyword
 import math
 from math import (
@@ -12,6 +13,7 @@ import string
 import warnings
 import inspect
 import re
+import tokenize
 from functools import reduce
 from collections import Counter
 from typing import Union, Tuple, List, Optional, Any, Callable, Iterator, Set, Iterable
@@ -392,6 +394,46 @@ def _validated_math_lambda(expression, variables, functions, constants):
 def _safe_constant_value(expression):
     functions, constants = _safe_math_namespace()
     return _validated_math_lambda(str(expression), (), functions, constants)()
+
+
+def _infer_function_variables(expression):
+    """Infer whole identifier tokens used as variables in a math expression.
+
+    Function-call names and registered constants are excluded. Variables retain
+    first-appearance order, so a signature inferred from ``y + x`` is ``(y, x)``.
+    Adjacent letters form one multi-character variable; use ``x*y`` when two
+    separate variables are intended.
+    """
+    if not isinstance(expression, str):
+        raise TypeError('expression must be a string')
+    _, constants = _safe_math_namespace()
+    try:
+        tokens = list(tokenize.generate_tokens(io.StringIO(expression).readline))
+    except (IndentationError, tokenize.TokenError) as error:
+        raise ValueError(f'Invalid mathematical expression: {error}') from error
+    significant = [
+        token for token in tokens
+        if token.type not in {
+            tokenize.ENCODING, tokenize.ENDMARKER, tokenize.INDENT,
+            tokenize.DEDENT, tokenize.NEWLINE, tokenize.NL,
+        }
+    ]
+    variables = []
+    for index, token in enumerate(significant):
+        if token.type != tokenize.NAME or keyword.iskeyword(token.string):
+            continue
+        previous = significant[index - 1].string if index else None
+        following = significant[index + 1].string if index + 1 < len(significant) else None
+        if previous == '.' or following == '.':
+            continue
+        if following == '(':
+            continue
+        name = token.string
+        if name in constants:
+            continue
+        if name not in variables:
+            variables.append(name)
+    return variables
 
 def to_lambda(expression: str, variables, constants=(), format_abs=False, format_factorial=False):
     """

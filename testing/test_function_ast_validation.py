@@ -50,9 +50,8 @@ def test_to_lambda_rejects_non_mathematical_python_syntax(expression):
 def test_function_validation_occurs_before_constant_classification(monkeypatch):
     calls = []
     monkeypatch.setattr(builtins, "kiwicalc_ast_probe", lambda: calls.append(True), raising=False)
-    with pytest.warns(UserWarning):
-        function = kw.Function("f(x)=kiwicalc_ast_probe()")
-    assert function.lambda_expression is None
+    with pytest.raises(ValueError):
+        kw.Function("f(x)=kiwicalc_ast_probe()")
     assert calls == []
 
 

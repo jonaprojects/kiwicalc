@@ -206,7 +206,8 @@ def object_to_dict(obj):
     if isinstance(obj, Surface3D):
         return {"kind": "surface", "data": surface_to_dict(obj)}
     if isinstance(obj, Function):
-        return {"kind": "function", "expression": obj.function_string}
+        function_data = obj.to_dict()
+        return {"kind": "function", "expression": function_data["string"]}
     if isinstance(obj, IExpression):
         return {"kind": "expression", "expression": str(obj)}
     if isinstance(obj, Circle):

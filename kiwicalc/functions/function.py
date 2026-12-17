@@ -2,22 +2,25 @@ from __future__ import annotations
 import math
 import random
 import json
+import keyword
 import warnings
 import inspect
+import re
 from enum import Enum
 from typing import Union, Tuple, List, Optional, Any, Callable, Iterator, Iterable, Set
 import numpy as np
 import matplotlib.pyplot as plt
 
 from kiwicalc.core.constants import TRIGONOMETRY_CONSTANTS, MATHEMATICAL_CONSTANTS
-from kiwicalc.core.interfaces import IPlottable, IScatterable
+from kiwicalc.core.interfaces import IExpression, IPlottable, IScatterable
 from kiwicalc.core.utils import (
     clean_from_spaces, extract_coefficient, format_coefficient,
     format_free_number, is_number, is_lambda, round_decimal, to_lambda,
     contains_from_list, decimal_range, apply_on, is_evaluatable, only_numbers_letters,
-    format_matplot, format_matplot_function, format_matplot_polynomial
+    format_matplot, format_matplot_function, format_matplot_polynomial,
+    _infer_function_variables,
 )
-from kiwicalc.parsing.parse_expression import split_expression, extract_variables_from_expression
+from kiwicalc.parsing.parse_expression import split_expression
 from kiwicalc.expressions.poly import Poly
 from kiwicalc.expressions.mono import Mono
 from kiwicalc.expressions.trigonometry import TrigoExprs
@@ -25,6 +28,101 @@ from kiwicalc.expressions.log import Log
 from kiwicalc.expressions.special import Exponent
 from kiwicalc.geometry.points import Point, Point2D, Point3D
 from kiwicalc.linalg.matrix import Matrix
+
+
+_EXPLICIT_FUNCTION_PATTERN = re.compile(
+    r'^\s*(?P<name>[A-Za-z_]\w*)\s*\((?P<parameters>[^()]*)\)\s*=(?!=)(?P<expression>.*)$',
+    re.DOTALL,
+)
+_SPACING_SENSITIVE_KEYWORDS = re.compile(r'\b(?:if|else|and|or|not)\b')
+
+
+def _parameter_names(parameter_text):
+    if not parameter_text.strip():
+        return []
+    parameters = [parameter.strip() for parameter in parameter_text.split(',')]
+    if any(not parameter for parameter in parameters):
+        raise ValueError('Function parameters cannot be empty')
+    return parameters
+
+
+def _normalized_function_expression(expression):
+    expression = expression.strip().replace('^', '**')
+    if not expression:
+        raise ValueError('A function expression cannot be empty')
+    if _SPACING_SENSITIVE_KEYWORDS.search(expression):
+        return ' '.join(expression.split())
+    return clean_from_spaces(expression)
+
+
+def _parse_function_string(source):
+    source = source.strip()
+    if not source:
+        raise ValueError('A function string cannot be empty')
+    expression_only = False
+    if source.startswith('lambda'):
+        declaration = source[len('lambda'):]
+        if ':' not in declaration:
+            raise ValueError("A lambda function string must contain ':'")
+        parameter_text, expression = declaration.split(':', maxsplit=1)
+        variables = _parameter_names(parameter_text)
+        signature = f"f({','.join(variables)})"
+    elif '=>' in source:
+        if source.count('=>') != 1:
+            raise ValueError("A function string may contain only one '=>' separator")
+        parameter_text, expression = source.split('=>', maxsplit=1)
+        variables = _parameter_names(parameter_text)
+        signature = f"f({','.join(variables)})"
+    else:
+        explicit = _EXPLICIT_FUNCTION_PATTERN.fullmatch(source)
+        if explicit is not None:
+            name = explicit.group('name')
+            if keyword.iskeyword(name) or name.startswith('__'):
+                raise ValueError(f'Invalid function name: {name!r}')
+            variables = _parameter_names(explicit.group('parameters'))
+            signature = f"{name}({','.join(variables)})"
+            expression = explicit.group('expression')
+        else:
+            expression = source
+            variables = _infer_function_variables(expression)
+            signature = f"f({','.join(variables)})"
+            expression_only = True
+    display_expression = (
+        clean_from_spaces(expression) if expression_only else _normalized_function_expression(expression)
+    )
+    expression = _normalized_function_expression(expression)
+    return signature, expression, variables, display_expression
+
+
+def _ordered_expression_variables(expression):
+    variables = expression.variables
+    if isinstance(variables, (set, frozenset)):
+        return sorted(variables)
+    return list(variables)
+
+
+def _is_native_symbolic_expression(value):
+    from kiwicalc.equations.symbolic import SymbolicExpression
+    return isinstance(value, SymbolicExpression)
+
+
+def _callable_parameter_names(function):
+    arity = getattr(function, 'nin', None)
+    if isinstance(arity, int) and arity >= 0:
+        return [f'x{index + 1}' for index in range(arity)]
+    try:
+        signature = inspect.signature(function)
+    except (TypeError, ValueError) as error:
+        raise TypeError('Callable inputs must expose a finite inspectable signature') from error
+    positional = []
+    for parameter in signature.parameters.values():
+        if parameter.kind in (parameter.POSITIONAL_ONLY, parameter.POSITIONAL_OR_KEYWORD):
+            positional.append(parameter.name)
+        elif parameter.kind is parameter.VAR_POSITIONAL:
+            raise TypeError('Variadic positional callables are not supported by Function')
+        elif parameter.kind is parameter.KEYWORD_ONLY and parameter.default is parameter.empty:
+            raise TypeError('Callables with required keyword-only parameters are not supported by Function')
+    return positional
 
 class Function(IPlottable, IScatterable):
     arithmetic_operations = ('+', '-')
@@ -44,67 +142,60 @@ class Function(IPlottable, IScatterable):
         predicate = 11
 
     def __init__(self, func=None):
-        """ creating a new instance of a function
-        You can enter a string, such as "f(x) = 3x^2+6x+6sin(2x)
+        """Create a validated callable function.
 
+        ``func`` may be a formula string, another Function, a legacy or native
+        KiwiCalc expression, or a fixed-arity Python callable. Formula strings
+        support explicit signatures, ``a,b=>...``, ``lambda a,b:...``, and
+        expression-only input whose whole identifier tokens become variables.
         """
         self.__analyzed = None
+        self.__source_kind = None
         if isinstance(func, str):
-            self.__func = clean_from_spaces(func).replace('^', '**')
-            if 'lambda' in self.__func and ':' in self.__func:
-                lambda_index, colon_index = (self.__func.find('lambda') + 6, self.__func.find(':'))
-                self.__func_signature = f'f({self.__func[lambda_index:colon_index]})'
-                self.__func_expression = self.__func[colon_index + 1:]
-                self.__func = f'{self.__func_signature}={self.__func_expression}'
-            elif '=>' in self.__func:
-                self.__func_signature, self.__func_expression = self.__func.split('=>')
-                self.__func = f'f({self.__func_signature})={self.__func_expression}'
-            first_equal_index = self.__func.find('=')
-            if first_equal_index == -1:
-                self.__variables = list(extract_variables_from_expression(func))
-                variable_names = ','.join(self.__variables)
-                self.__func_signature = f'f({variable_names})'
-                self.__func_expression = func
-                self.__func = self.__func_signature + '=' + self.__func_expression
-            else:
-                self.__func_signature = clean_from_spaces(self.__func[:first_equal_index])
-                self.__func_expression = clean_from_spaces(self.__func[first_equal_index + 1:])
-                self.__variables = self.__func_signature[self.__func_signature.find('(') + 1:self.__func_signature.rfind(')')].split(',')
-                self.__variables = [x for x in self.__variables if x != '']
+            (self.__func_signature, self.__func_expression, self.__variables,
+             display_expression) = _parse_function_string(func)
+            self.__func = f'{self.__func_signature}={display_expression}'
             self.__num_of_variables, self.__classification = (len(self.__variables), None)
+            self.__lambda_expression = self.__to_lambda()
             self.classify_function()
-            try:
-                self.__lambda_expression = self.__to_lambda()
-            except:
-                warnings.warn("Couldn't generate an executable lambda function from the input, trying manual execution")
-                self.__lambda_expression = None
-        elif isinstance(func, (Mono, Poly)):
-            self.__variables = list(func.variables)
+            self.__source_kind = 'string'
+        elif isinstance(func, Function):
+            self.__variables = list(func.__variables)
+            self.__num_of_variables = func.__num_of_variables
+            self.__lambda_expression = func.__lambda_expression
+            self.__func_expression = func.__func_expression
+            self.__func_signature = func.__func_signature
+            self.__func = func.__func
+            self.__classification = func.__classification
+            self.__source_kind = func.__source_kind
+        elif isinstance(func, IExpression) or _is_native_symbolic_expression(func):
+            self.__variables = _ordered_expression_variables(func)
             self.__num_of_variables = len(self.__variables)
-            self.__lambda_expression = func.to_lambda()
-            self.__func_expression = func.__str__().replace('^', '**')
+            expression_text = func.python_syntax() if isinstance(func, IExpression) else str(func)
+            self.__func_expression = _normalized_function_expression(expression_text)
             variable_names = ','.join(self.__variables)
-            self.__func_signature = f'f({variable_names}'
-            self.__func = f'{self.__func_signature})={self.__func_expression}'
+            self.__func_signature = f'f({variable_names})'
+            self.__func = f'{self.__func_signature}={self.__func_expression}'
+            self.__lambda_expression = self.__to_lambda()
+            self.__classification = None
             self.classify_function()
-        elif not isinstance(func, str):
-            if is_lambda(func):
-                self.__analyzed = None
-                self.__lambda_expression = func
-                lambda_str = inspect.getsourcelines(func)[0][0]
-                declaration_start = lambda_str.rfind('lambda') + 6
-                declaration_end = lambda_str.find(':')
-                inside_signature: str = lambda_str[declaration_start:declaration_end].strip()
-                self.__func_signature = f'f({inside_signature})'
-                self.__variables = inside_signature.split(',')
-                self.__num_of_variables = len(self.__variables)
-                self.__func_expression: str = lambda_str[declaration_end:lambda_str.rfind(')')]
-                self.__func = ''.join((self.__func_signature, self.__func_expression))
-                self.classify_function()
-            else:
-                raise TypeError(f'Function.__init__(). Unexpected type {type(func)}, expected types str,Mono,Poly, or a lambda expression')
+            self.__source_kind = 'expression'
+        elif callable(func) and not inspect.isclass(func):
+            self.__variables = _callable_parameter_names(func)
+            self.__num_of_variables = len(self.__variables)
+            self.__lambda_expression = func
+            callable_name = getattr(func, '__name__', type(func).__name__)
+            self.__func_expression = callable_name
+            self.__func_signature = f"f({','.join(self.__variables)})"
+            self.__func = f'{self.__func_signature}=<{callable_name}>'
+            self.__classification = None
+            self.classify_function()
+            self.__source_kind = 'callable'
         else:
-            raise TypeError(f'Function.__init__(). Unexpected type {type(func)}, expected types str,Mono,Poly, or a lambda expression')
+            raise TypeError(
+                f'Function.__init__(). Unexpected type {type(func)}, expected a string, '
+                'KiwiCalc expression, Function, or fixed-arity callable'
+            )
 
     @property
     def function_string(self):
@@ -151,10 +242,12 @@ class Function(IPlottable, IScatterable):
     def classify_function(self):
         if '==' in self.__func_expression:
             self.__classification = self.Classification.predicate
+        elif contains_from_list(list(TRIGONOMETRY_CONSTANTS.keys()), self.__func_expression):
+            self.__classification = self.Classification.trigonometric
+        elif re.search(r'\b(?:ln|log|log2|log10)\(', self.__func_expression):
+            self.__classification = self.Classification.logarithmic
         elif self.__num_of_variables == 1:
-            if contains_from_list(list(TRIGONOMETRY_CONSTANTS.keys()), self.__func_expression):
-                self.__classification = self.Classification.trigonometric
-            elif f'**{self.__variables[0]}' in self.__func_expression:
+            if f'**{self.__variables[0]}' in self.__func_expression:
                 self.__classification = self.Classification.exponent
             elif f'{self.__variables[0]}**2' in self.__func_expression:
                 self.__classification = Function.Classification.quadratic
@@ -302,6 +395,8 @@ class Function(IPlottable, IScatterable):
         return my_expression.integral()
 
     def to_dict(self):
+        if self.__source_kind == 'callable':
+            raise TypeError('Callable-backed Function objects cannot be serialized; use a string or KiwiCalc expression')
         return {'type': 'function', 'string': self.__func}
 
     def to_json(self):
@@ -708,7 +803,7 @@ class Function(IPlottable, IScatterable):
         del self
 
     def __copy__(self):
-        return Function(func=self.__func)
+        return Function(func=self)
 
 class FunctionCollection(IPlottable, IScatterable):
 

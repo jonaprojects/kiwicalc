@@ -14,12 +14,10 @@ def test_function_constructor_and_power_role_edges():
     with pytest.raises(TypeError):
         kw.Function(None)
 
-    exponent = kw.Function("f(x)=x^n")
+    exponent = kw.Function("f(x)=x^0.5")
     assert exponent.classification is kw.Function.Classification.exponent
-    malformed = kw.Function("f(x)=x^")
-    assert malformed.classification is kw.Function.Classification.exponent
-    with pytest.warns(UserWarning):
-        assert malformed(2) is None
+    with pytest.raises(ValueError):
+        kw.Function("f(x)=x^")
 
 
 def test_function_conversion_and_calculus_unavailable_paths(monkeypatch):
