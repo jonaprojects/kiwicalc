@@ -3,9 +3,9 @@
 **Write mathematics naturally in Python.**
 
 [![CI](https://github.com/jonaprojects/kiwicalc/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/jonaprojects/kiwicalc/actions/workflows/ci.yml)
-[![Tests](https://img.shields.io/badge/tests-944%20passed-brightgreen.svg)](#development)
-[![Line coverage](https://img.shields.io/badge/line%20coverage-94.19%25-brightgreen.svg)](#development)
-[![Branch coverage](https://img.shields.io/badge/branch%20coverage-91.31%25-brightgreen.svg)](#development)
+[![Tests](https://img.shields.io/badge/tests-3%2C806%20passed-brightgreen.svg)](#development)
+[![Line coverage](https://img.shields.io/badge/line%20coverage-94.81%25-brightgreen.svg)](#development)
+[![Branch coverage](https://img.shields.io/badge/branch%20coverage-90.23%25-brightgreen.svg)](#development)
 [![PyPI version](https://img.shields.io/pypi/v/kiwicalc.svg)](https://pypi.org/project/kiwicalc/)
 [![PyPI downloads](https://img.shields.io/pypi/dm/kiwicalc.svg)](https://pypi.org/project/kiwicalc/)
 [![Python 3.8+](https://img.shields.io/badge/python-3.8%2B-3776AB.svg?logo=python&logoColor=white)](pyproject.toml)
@@ -14,126 +14,6 @@
 ![KiwiCalc function examples](kiwicalc_functions16x9.gif)
 
 KiwiCalc is a Python mathematics library built around readable, math-like expressions. It combines symbolic expressions, equation solving, numerical methods, geometry, linear algebra, plotting, probability, sequences, and printable worksheets behind one approachable API.
-
-Probability trees validate branch values and ownership while retaining a compact
-API:
-
-```python
-tree = kw.ProbabilityTree(root=kw.Occurrence(1, 'start'))
-success = tree.add(0.7, 'success')
-tree.add(0.3, 'failure')
-tree.add(0.25, 'excellent', parent=success)
-
-tree.get_probability('start/success/excellent')
-tree.path_probabilities()
-tree.validate()
-```
-
-Trees support structural equality, copying, subtree removal, completeness checks,
-and safe JSON/XML round trips. Event helpers make independence explicit. See the
-[probability foundation guide](docs/probability_foundation.md).
-
-Descriptive statistics share a compact API for lists and NumPy arrays:
-
-```python
-scores = [72, 81, 81, 89, 94]
-
-kw.mean(scores)
-kw.quartiles(scores)
-kw.sample_standard_deviation(scores)
-kw.detect_outliers(scores)
-kw.describe(scores).as_dict()
-```
-
-The same functions support axes, weights, degrees of freedom, and explicit missing
-value policies. Frequency, contingency, covariance, Pearson, and Spearman tools are
-included. See the [descriptive statistics guide](docs/descriptive_statistics.md).
-
-Statistical inference returns readable, consistent result objects:
-
-```python
-interval = kw.confidence_interval(scores, confidence=0.95)
-test = kw.mean_test(scores, expected=80)
-
-interval.as_tuple()
-test.p_value
-test.significant()
-
-kw.compare_means(control, treatment)
-kw.proportion_test(63, 100, expected=0.5)
-kw.chi_square_independence(count_table)
-kw.one_way_anova(group_a, group_b, group_c)
-```
-
-Student-t and z inference, Wilson proportion intervals, Welch and paired tests,
-chi-square procedures, one-way ANOVA, and correlation tests are covered in the
-[statistical inference guide](docs/statistical_inference.md).
-
-Visual diagnostics are available individually or as a compact dashboard:
-
-```python
-summary = kw.assumption_summary(sample)
-kw.qq_plot(sample)
-kw.histogram_plot(sample, fit="normal")
-fig, axes = kw.diagnostic_plots(sample, theme="classroom")
-```
-
-See the [statistical diagnostics guide](docs/statistical_diagnostics.md) for
-ECDFs, Q-Q and P-P plots, fitted-density histograms, assumption summaries, and
-confidence-interval plots. The package's numerical guarantees and independent
-NumPy/SciPy validation workflow are described in the
-[probability and statistics stability guide](docs/probability_stability.md).
-
-Finite probability experiments can be modeled directly:
-
-```python
-die = kw.SampleSpace(range(1, 7))
-even = die.event(lambda roll: roll % 2 == 0)
-high = die.event([4, 5, 6])
-
-(even & high).probability
-even.conditional_probability(high)
-
-roll = die.random_variable(lambda outcome: outcome)
-roll.expectation
-roll.variance
-```
-
-Probability laws, Bayes' theorem, odds, counting, event algebra, and discrete random
-variables are covered in the [probability theory guide](docs/probability_theory.md).
-
-Common probability distributions follow one compact interface:
-
-```python
-arrivals = kw.Poisson(rate=3)
-measurements = kw.Normal(mean=100, std=15)
-
-arrivals.pmf(2)
-arrivals.cdf(4)
-measurements.probability_between(85, 115)
-measurements.sample(500, random_state=42)
-```
-
-See the [probability distributions guide](docs/probability_distributions.md) for
-the discrete and continuous families, vectorized evaluation, and sampling API.
-
-Multidimensional models use a separate vector-oriented API:
-
-```python
-model = kw.MultivariateNormal(
-    mean=[0, 0],
-    covariance=[[1, 0.6], [0.6, 1]],
-)
-
-model.pdf([0, 0])
-model.marginal(0)
-model.conditional(observed_indices=[0], observed_values=[1])
-model.sample(500, random_state=42)
-```
-
-Finite joint distributions, independent products, multinomial counts, Dirichlet
-simplexes, and multivariate normals are documented in the
-[multidimensional probability guide](docs/multivariate_distributions.md).
 
 ## Why KiwiCalc?
 
@@ -174,7 +54,13 @@ wave = kw.Sin(x) + kw.Cos(x)
 print(wave.when(x=math.pi).try_evaluate())
 
 parabola = kw.Function("f(x) = x^2 + 2x + 1")
-print(parabola(3))  # 16
+print(parabola(3))                  # 16
+print(parabola.derivative()(3))     # 8
+print(parabola.integral()(3))       # 21.0
+
+# Multi-character variables, safe AST compilation, and deterministic equality
+motion = kw.Function("theta^2 + 2*theta + 1")
+assert motion == parabola
 ```
 
 ### Equations
@@ -520,6 +406,46 @@ graph.export_json("graph.json")
 restored = kw.Graph.from_json("graph.json")
 restored.plot()
 ```
+
+### Probability and statistics
+
+Probability trees validate branch values and ownership while retaining a compact API:
+
+```python
+tree = kw.ProbabilityTree(root=kw.Occurrence(1, 'start'))
+success = tree.add(0.7, 'success')
+tree.add(0.3, 'failure')
+tree.add(0.25, 'excellent', parent=success)
+
+tree.get_probability('start/success/excellent')
+tree.path_probabilities()
+tree.validate()
+```
+
+Trees support structural equality, copying, subtree removal, completeness checks, and safe JSON/XML round trips. See the [probability foundation guide](docs/probability_foundation.md).
+
+Descriptive statistics, inference, visual diagnostics, finite sample spaces, common distributions, and multivariate models share a consistent API:
+
+```python
+scores = [72, 81, 81, 89, 94]
+kw.mean(scores)
+kw.describe(scores).as_dict()
+kw.confidence_interval(scores, confidence=0.95).as_tuple()
+kw.mean_test(scores, expected=80).p_value
+
+die = kw.SampleSpace(range(1, 7))
+even = die.event(lambda roll: roll % 2 == 0)
+high = die.event([4, 5, 6])
+even.conditional_probability(high)
+
+measurements = kw.Normal(mean=100, std=15)
+measurements.probability_between(85, 115)
+
+model = kw.MultivariateNormal(mean=[0, 0], covariance=[[1, 0.6], [0.6, 1]])
+model.conditional(observed_indices=[0], observed_values=[1])
+```
+
+See the guides for [descriptive statistics](docs/descriptive_statistics.md), [statistical inference](docs/statistical_inference.md), [statistical diagnostics](docs/statistical_diagnostics.md), [probability theory](docs/probability_theory.md), [probability distributions](docs/probability_distributions.md), [multidimensional probability](docs/multivariate_distributions.md), and [probability and statistics stability](docs/probability_stability.md).
 
 ## What is included?
 
@@ -982,7 +908,7 @@ in `add_math()` blocks. Unsupported Mathtext raises a descriptive error.
 
 ## Development
 
-The current suite contains 1,216 passing tests with 94.05% line coverage and 90.23% branch coverage. CI requires both coverage metrics to remain at or above 90%.
+The current suite contains 3,806 passing tests with 94.81% line coverage and 90.23% branch coverage. CI requires both coverage metrics to remain at or above 90%.
 
 Create an isolated environment and install the project with its development tools:
 
@@ -1000,7 +926,7 @@ Pull requests and pushes to `main` run the test suite on Linux and Windows. Publ
 
 ## Security note
 
-KiwiCalc currently compiles some math-like expression strings into Python callables. Only evaluate expression strings from sources you trust; do not pass untrusted user input directly into the parser.
+Formula strings compiled into `Function` callables are parsed into a Python AST and validated against a strict mathematical allowlist (numeric/boolean constants, declared variables, approved math functions/constants, and standard arithmetic/comparison operators) with `__builtins__` disabled. Even so, apply resource and input-size limits when accepting expressions from untrusted sources.
 
 ## License
 
