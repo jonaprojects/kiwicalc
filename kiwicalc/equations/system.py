@@ -309,6 +309,7 @@ def random_linear_system(variables, solutions_range: Tuple[int, int]=(-10, 10), 
     return equations
 
 def random_poly_system(variables):
+    from kiwicalc.parsing.parse_expression import ParseExpression
     variables = list(variables)
     if not variables or len(set(variables)) != len(variables) or any(
         not isinstance(variable, str) or not variable or not variable.isidentifier()
